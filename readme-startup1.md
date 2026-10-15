@@ -7,8 +7,7 @@ Our upgrade is about trust. AI decks usually look fine, but sometimes a number i
 The one problem is getting from a brief and a spreadsheet to a deck that matches the brand and has numbers you can trace back to the data. We're not building a design tool or an editor or an image generator. If you can present the deck without rechecking every number, it worked.
 
 ## 2. You know the target customers or have direct access to them
-The people We're aiming at are analysts, students running finance or club decks, and small teams that make the same data-heavy deck every month or quarter and get bitten by copy-paste mistakes.
-**[FILL IN something true here, like who we've made decks for or 2-3 people who'd test it]**
+The people We're aiming at are analysts, students running finance or club decks, and small teams that make the same data-heavy deck every month or quarter and get bitten by copy-paste mistakes. We could test this project with our classmates and fellow club members who create and use slides on a regular basis.
 
 ## 3. You are familiar with (or can quickly learn) most of the required infrastructure
 It's mostly Python. We'd use python-pptx to read the template and write the file (a .pptx is just zipped XML), Pydantic for the slide spec, pandas for the CSV, Pillow to measure text, FastAPI for the backend, and the Anthropic API for the model. None of it needs special hardware and We can learn the parts We don't know yet pretty quickly.

@@ -8,8 +8,7 @@ AI nutrition apps sound personal, but their insights are often just guesses and 
 Help someone figure out what in their eating is affecting how they feel, using a log they can trust. No meal plans, no calorie-deficit coaching, no social features. Just accurate logging and answers backed by evidence when you ask what's going on.
 
 ## 2. You know the target customers or have direct access to them
-People who track food for a reason besides weight loss, like athletes fueling training, people with digestive problems, or anyone who wants to spot patterns.
-**[FILL IN something true here, like friends or teammates of ours who track food, or people we could recruit for a two-week test]**
+People who track food for a reason besides weight loss, like athletes fueling training, people with digestive problems, or anyone who wants to spot patterns. We know individuals who track their food for athletic training.
 
 ## 3. You are familiar with (or can quickly learn) most of the required infrastructure
 Python with FastAPI, SQLite or Postgres for meals and symptom check-ins, the USDA FoodData Central API (it's free) for reference nutrition, an LLM that takes photos, and a simple web page. We can upload photos from our computers to build and test it.

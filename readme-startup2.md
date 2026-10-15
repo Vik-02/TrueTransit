@@ -8,8 +8,7 @@ Quick honesty note: the core of Matterport is the capture camera, and We can't b
 The problem is writing listing copy and tour labels that are accurate and don't get the agent in trouble, without the agent having to proofread every line. It doesn't do scanning, 3D, or marketing. Just the text.
 
 ## 2. You know the target customers or have direct access to them
-Real estate agents and property managers who already have 3D tours and still write the listings by hand.
-**[FILL IN something true here, like an agent we know or a place we could ask]**
+Real estate agents and property managers who already have 3D tours and still write the listings by hand. We know individuals looking to find people to sublet their house or apartment that could use this to easily showcase their place to others.
 
 ## 3. You are familiar with (or can quickly learn) most of the required infrastructure
 A Python backend (FastAPI), a JSON schema for the property facts, an LLM that can take photos as input, and a simple upload page. It all runs on a normal computer. For test data We'd use a few public listing photos and type in the room details ourselves.

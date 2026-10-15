@@ -8,8 +8,7 @@ Our upgrade is about how hard it is to actually set one up. Everyone's commute i
 Given an employer's commuters and their messy notes, make vanpool groups that would actually work. We're not doing payments, van leasing or driver management. It's only who rides together, where and when.
 
 ## 2. You know the target customers or have direct access to them
-Employers and transit programs that want to start vanpools, and the commuters who'd join.
-**[FILL IN something true here, like a commuter program we could ask or people we know who commute]**
+Employers and transit programs that want to start vanpools, and the commuters who'd join. Many clubs on grounds have vanpool systems where people volunteer to drive club members to certain events; hectic and confusing group chat communication could be replaced with this software.
 
 ## 3. You are familiar with (or can quickly learn) most of the required infrastructure
 Python, FastAPI, SQLite or Postgres, a distance function (haversine with a fudge factor for roads, or a free routing API if We want), and the Anthropic API. For testing We'd make up fake commuters around a worksite, so We don't need any real data.

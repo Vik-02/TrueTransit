@@ -8,8 +8,7 @@ CRMs get stale because nobody wants to update them. Our upgrade reads email thre
 Keep the pipeline accurate without anyone typing it in. We're not replacing Streak's other features and We're not building a general email assistant. It reads threads and keeps the pipeline right.
 
 ## 2. You know the target customers or have direct access to them
-Small sales, partnerships and recruiting teams that live in Gmail and only half-update their pipeline.
-**[FILL IN something true here, like outreach we do for a club or job, or 2-3 people running a pipeline who'd try it]**
+Small sales, partnerships and recruiting teams that live in Gmail and only half-update their pipeline. We know people in charge of handling finances and funding for different clubs and organizations.
 
 ## 3. You are familiar with (or can quickly learn) most of the required infrastructure
 Python with FastAPI, the built-in `email` library for reading .eml and .mbox files, a database for pipelines and deals, a simple board page, and the Anthropic API. For test data We can write fake sales threads or use a public email dataset. Connecting to Gmail is optional.

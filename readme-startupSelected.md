@@ -2,7 +2,7 @@
 
 Napkin Math is an AI food journal. It tries to make logging fun with photos and game-like stuff, and it tailors advice to your goals, like marathon training or figuring out what's bothering your stomach.
 
-AI nutrition apps sound personal, but their insights are often just guesses and their food estimates can be way off. Our upgrade does two things. First, every meal the LLM logs from a photo or description gets checked against real nutrition data before it's saved. Second, every insight (like "dairy seems to line up with your stomach trouble") has to come with evidence that our code recomputes from the user's own log. If the data doesn't back it up, the insight doesn't show up.
+AI nutrition apps sound personal, but their insights are often just guesses and their food estimates can be way off. Our upgrade does two things. First, every meal the LLM logs from a photo or description gets checked against real nutrition data before it's saved. Second, every insight (like "dairy seems to line up with your stomach trouble") has to come with evidence that our code recomputes from the user's own log. If the data doesn't back it up, the insight doesn't show up. Instead of manually logging things, we'll have an AI model automatically detect food types and amounts from images, reccomend meal plans, etc.
 
 ## 1. Solves one problem extremely well
 Help someone figure out what in their eating is affecting how they feel, using a log they can trust. No meal plans, no calorie-deficit coaching, no social features. Just accurate logging and answers backed by evidence when you ask what's going on.

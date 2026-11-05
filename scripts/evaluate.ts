@@ -33,12 +33,12 @@ for (let i = 0; i < 25; i++) {
   const { samples } = simulateRun(drawScenario(i, FRESH_SEED));
   for (const s of samples) {
     const p = predictArrival(
-      { obs: s.obs, targetStop: s.targetStop, ctx: s.ctx, now: s.now, weekend: s.weekend, reports: s.reports },
+      { obs: s.obs, targetStop: s.targetStop, ctx: s.ctx, now: s.now, weekend: s.weekend, reports: s.reports, fleet: s.fleet },
       { useNeuralNet: true },
     );
     if (p.boarding) continue; // bus is at the stop now; the app shows "Boarding", not an ETA
     errs.b.push(Math.abs(p.baselineSec - s.actualSec) / 60);
-    errs.h.push(Math.abs(typicalTravelSec(s.obs, s.targetStop, s.now) - s.actualSec) / 60);
+    errs.h.push(Math.abs(typicalTravelSec(s.obs, s.targetStop, s.now, s.fleet) - s.actualSec) / 60);
     errs.n.push(Math.abs((p.nnNoContextSec ?? p.baselineSec) - s.actualSec) / 60);
     errs.c.push(Math.abs(p.etaSec - s.actualSec) / 60);
   }

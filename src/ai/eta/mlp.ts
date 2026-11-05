@@ -31,6 +31,11 @@ export interface EtaModelFile {
   featureStd: number[];
   /** Model predicts minutes / targetScale. */
   targetScale: number;
+  /**
+   * What the output means. "minutes": travel time. "residual-typical": a correction in
+   * minutes added to the schedule-aware typical travel time. Missing = "minutes".
+   */
+  target?: "minutes" | "residual-typical";
   layers: DenseLayer[];
   calibration: CalibrationBucket[];
   training: {

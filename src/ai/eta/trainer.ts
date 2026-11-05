@@ -19,7 +19,7 @@ export interface TrainOptions {
 }
 
 export const DEFAULT_TRAIN_OPTIONS: TrainOptions = {
-  hidden: [48, 24],
+  hidden: [64, 32],
   epochs: 60,
   batchSize: 128,
   learningRate: 2e-3,

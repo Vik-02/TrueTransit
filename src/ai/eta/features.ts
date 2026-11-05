@@ -1,4 +1,4 @@
-import { expectedLayoverDeparture, route } from "@/lib/route";
+import { expectedLayoverDeparture, fleetLayoverDeparture, route } from "@/lib/route";
 import { effectiveCongestion, type ContextState } from "@/lib/context";
 import { REPORT_TTL_SEC, REPORT_WEIGHT, type RiderReport } from "@/lib/reports";
 import type { VehicleObservation } from "./observation";
@@ -42,6 +42,8 @@ export interface FeatureInputs {
   now: number;
   weekend: boolean;
   reports: RiderReport[];
+  /** GPS observations of the whole fleet (may include this bus), for fleet-aware break timing. */
+  fleet?: VehicleObservation[];
 }
 
 /** Dwell time considered normal before a stationary bus is treated as possibly held (s). */
@@ -96,15 +98,21 @@ export interface LayoverOutlook {
 /**
  * Schedule-aware layover expectations, from GPS (stationary time) plus the known layover rule
  * in route.ts. Used both as neural-network inputs and for the "typical" time.
+ *
+ * With `fleet` (GPS observations of the other Gold Line buses), departures are fleet-aware:
+ * a bus that reaches a break point after another one cannot take the same quarter-hour mark
+ * and leaves at least LAYOVER_MIN_GAP_SEC after it. Without it, the plain rule applies.
  */
-export function layoverOutlook(obs: VehicleObservation, targetStop: number, now: number): LayoverOutlook {
+export function layoverOutlook(obs: VehicleObservation, targetStop: number, now: number, fleet: VehicleObservation[] = []): LayoverOutlook {
+  const others = fleet.filter((o) => o.vehicleId !== obs.vehicleId);
   let currentStop: number | null = null;
   let currentDepartT: number | null = null;
   let currentWaitSec = 0;
   let overdueSec = 0;
   if (obs.stationaryStop !== null && obs.stationarySec > 0 && route.isLayover(obs.stationaryStop)) {
     currentStop = obs.stationaryStop;
-    currentDepartT = expectedLayoverDeparture(now - obs.stationarySec);
+    const arrivedT = now - obs.stationarySec;
+    currentDepartT = fleetLayoverDeparture(arrivedT, priorDepartures(currentStop, arrivedT, others, now));
     currentWaitSec = Math.max(0, currentDepartT - now);
     overdueSec = Math.max(0, now - currentDepartT);
   }
@@ -113,16 +121,49 @@ export function layoverOutlook(obs: VehicleObservation, targetStop: number, now:
   for (const stop of route.stopsBetween(obs.s, targetStop)) {
     if (!route.isLayover(stop)) continue;
     const arriveT = now + extra + historicalTravelSec(obs.s, stop);
-    const departT = expectedLayoverDeparture(arriveT);
+    const departT = fleetLayoverDeparture(arriveT, priorDepartures(stop, arriveT, others, now));
     ahead.push({ stop, arriveT, departT });
     extra += departT - arriveT;
   }
   return { currentStop, currentDepartT, currentWaitSec, overdueSec, ahead, aheadWaitSec: extra - currentWaitSec };
 }
 
+/** How far back a departure still matters for spacing and slot claims (s). */
+const PRIOR_WINDOW_SEC = 20 * 60;
+
+/**
+ * Expected departures from break point `stop` of the other buses that get there before
+ * `beforeT`: buses parked there now, buses on their way, and buses that just left.
+ * Each bus's own expectation uses the plain rule (no recursion) to keep this cheap.
+ */
+function priorDepartures(stop: number, beforeT: number, others: VehicleObservation[], now: number): number[] {
+  const stopS = route.stops[stop].distanceAlongM;
+  const out: number[] = [];
+  const upcoming: { arriveT: number }[] = [];
+  for (const o of others) {
+    if (o.stationaryStop === stop && o.stationarySec > 0) {
+      const arrivedT = now - o.stationarySec;
+      if (arrivedT < beforeT) out.push(expectedLayoverDeparture(arrivedT));
+      continue;
+    }
+    const past = route.forwardDistance(stopS, o.s);
+    if (past < 2500) {
+      // Recently left this break point: estimate when, from distance travelled since.
+      const leftT = now - historicalTravelSec(stopS + 1, route.nextStopIndex(o.s)) + historicalTravelSec(o.s, route.nextStopIndex(o.s));
+      if (leftT > beforeT - PRIOR_WINDOW_SEC && leftT < beforeT) out.push(leftT);
+      continue;
+    }
+    const arriveT = now + typicalTravelSec(o, stop, now);
+    if (arriveT < beforeT) upcoming.push({ arriveT });
+  }
+  upcoming.sort((a, b) => a.arriveT - b.arriveT);
+  for (const u of upcoming) out.push(fleetLayoverDeparture(u.arriveT, out));
+  return out.filter((d) => d > beforeT - PRIOR_WINDOW_SEC);
+}
+
 /** Typical travel time including expected layover rests: what "on time" is measured against. */
-export function typicalTravelSec(obs: VehicleObservation, targetStop: number, now: number): number {
-  const lo = layoverOutlook(obs, targetStop, now);
+export function typicalTravelSec(obs: VehicleObservation, targetStop: number, now: number, fleet: VehicleObservation[] = []): number {
+  const lo = layoverOutlook(obs, targetStop, now, fleet);
   return historicalTravelSec(obs.s, targetStop) + lo.currentWaitSec + lo.aheadWaitSec;
 }
 
@@ -189,7 +230,7 @@ export function reportsAhead(
 export function buildFeatures(inp: FeatureInputs, includeContext: boolean): number[] {
   const { obs, targetStop, ctx, now, weekend } = inp;
   const remaining = remainingDistance(obs.s, targetStop);
-  const lo = layoverOutlook(obs, targetStop, now);
+  const lo = layoverOutlook(obs, targetStop, now, inp.fleet);
   // Time stationary beyond what is normal here: past the expected layover departure, or past normal dwell.
   const excessSec = lo.currentStop !== null ? lo.overdueSec : Math.max(0, obs.stationarySec - NORMAL_DWELL_SEC);
   const hour = (now / 3600) % 24;

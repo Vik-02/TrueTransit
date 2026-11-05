@@ -56,12 +56,18 @@ function bucketFor(model: EtaModelFile, minutes: number) {
   return model.calibration.find((c) => minutes <= c.maxMin) ?? model.calibration[model.calibration.length - 1];
 }
 
+/** Model output in minutes of travel time (adds the typical time back for correction models). */
+function modelMinutes(model: EtaModelFile, features: number[], typicalSec: number): number {
+  const y = predictMinutes(model, features);
+  return model.target === "residual-typical" ? typicalSec / 60 + y : y;
+}
+
 export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean }): EtaPrediction {
   const { obs, targetStop } = inp;
   const remainingM = remainingDistance(obs.s, targetStop);
   const baselineSec = baselineEtaSec(obs, targetStop);
-  const typicalSec = typicalTravelSec(obs, targetStop, inp.now);
-  const layover = layoverOutlook(obs, targetStop, inp.now);
+  const typicalSec = typicalTravelSec(obs, targetStop, inp.now, inp.fleet);
+  const layover = layoverOutlook(obs, targetStop, inp.now, inp.fleet);
   const boarding = obs.stationaryStop === targetStop && obs.stationarySec > 0;
   const physicalMin = Math.max(0, remainingM / MAX_BUS_SPEED - obs.freshnessSec);
 
@@ -74,12 +80,12 @@ export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean
   else if (!CONTEXT_MODEL) fallbackReason = "Model weights unavailable";
   else {
     try {
-      const m = predictMinutes(CONTEXT_MODEL, buildFeatures(inp, true));
+      const m = modelMinutes(CONTEXT_MODEL, buildFeatures(inp, true), typicalSec);
       if (!Number.isFinite(m)) throw new Error("non-finite output");
       nnContextSec = Math.max(physicalMin, m * 60);
       method = "neural-net";
       if (NO_CONTEXT_MODEL) {
-        const n = predictMinutes(NO_CONTEXT_MODEL, buildFeatures(inp, false));
+        const n = modelMinutes(NO_CONTEXT_MODEL, buildFeatures(inp, false), typicalSec);
         if (Number.isFinite(n)) nnNoContextSec = Math.max(physicalMin, n * 60);
       }
     } catch (e) {

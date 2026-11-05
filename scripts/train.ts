@@ -65,8 +65,11 @@ const trainS = flat(trainRuns);
 const valS = flat(valRuns);
 const testS = flat(testRuns);
 const feats = (s: RawSample, ctx: boolean) =>
-  buildFeatures({ obs: s.obs, targetStop: s.targetStop, ctx: s.ctx, now: s.now, weekend: s.weekend, reports: s.reports }, ctx);
+  buildFeatures({ obs: s.obs, targetStop: s.targetStop, ctx: s.ctx, now: s.now, weekend: s.weekend, reports: s.reports, fleet: s.fleet }, ctx);
 const target = (s: RawSample) => s.actualSec / 60;
+/** The network learns a CORRECTION to the schedule-aware typical time (minutes). */
+const typicalMin = (s: RawSample) => typicalTravelSec(s.obs, s.targetStop, s.now, s.fleet) / 60;
+const residual = (s: RawSample) => target(s) - typicalMin(s);
 
 function stats(X: number[][]) {
   const d = X[0].length;
@@ -87,10 +90,10 @@ function trainVariant(includeContext: boolean) {
   const XvalN = norm(valS.map((s) => feats(s, includeContext)));
   const XtestN = norm(testS.map((s) => feats(s, includeContext)));
   const opts = quick ? { ...DEFAULT_TRAIN_OPTIONS, epochs: 6 } : DEFAULT_TRAIN_OPTIONS;
-  const { layers, bestEpoch } = trainMlp(XtrN, trainS.map(target), XvalN, valS.map(target), opts, log);
+  const { layers, bestEpoch } = trainMlp(XtrN, trainS.map(residual), XvalN, valS.map(residual), opts, log);
 
   // Calibrate uncertainty bands on validation runs (residual quantiles by predicted horizon).
-  const valPred = XvalN.map((x) => Math.max(0, forward(layers, x)[0]));
+  const valPred = XvalN.map((x, i) => Math.max(0, typicalMin(valS[i]) + forward(layers, x)[0]));
   const calibration: CalibrationBucket[] = horizonBucketsMin.map((maxMin, b) => {
     const minMin = b === 0 ? -Infinity : horizonBucketsMin[b - 1];
     const res = valS
@@ -110,7 +113,8 @@ function trainVariant(includeContext: boolean) {
 
   const model: EtaModelFile = {
     name,
-    version: 1,
+    version: 2,
+    target: "residual-typical",
     includeContext,
     features: [...CORE_FEATURES, ...(includeContext ? CONTEXT_FEATURES : [])],
     featureMean: mean.map((x) => +x.toFixed(6)),
@@ -131,7 +135,7 @@ function trainVariant(includeContext: boolean) {
     },
   };
   writeFileSync(path.join(root, `src/ai/eta/models/${name}.json`), JSON.stringify(model));
-  const testPred = XtestN.map((x) => Math.max(0, forward(layers, x)[0]));
+  const testPred = XtestN.map((x, i) => Math.max(0, typicalMin(testS[i]) + forward(layers, x)[0]));
   return { model, testPred };
 }
 
@@ -141,7 +145,7 @@ const noCtxModel = trainVariant(false);
 // ---------------------------------------------------------------- 5. evaluate on held-out TEST runs
 const actual = testS.map(target);
 const basePred = testS.map((s) => baselineEtaSec(s.obs, s.targetStop) / 60);
-const histPred = testS.map((s) => typicalTravelSec(s.obs, s.targetStop, s.now) / 60);
+const histPred = testS.map((s) => typicalTravelSec(s.obs, s.targetStop, s.now, s.fleet) / 60);
 const mae = (pred: number[], idx: number[]) =>
   idx.length ? idx.reduce((a, i) => a + Math.abs(pred[i] - actual[i]), 0) / idx.length : null;
 const all = testS.map((_, i) => i);

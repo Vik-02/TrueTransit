@@ -35,6 +35,8 @@ export interface RawSample {
   ctx: ContextState;
   reports: RiderReport[];
   weekend: boolean;
+  /** GPS observations of every bus at the same moment (fleet-aware break timing). */
+  fleet: VehicleObservation[];
   /** Ground truth: seconds until the vehicle actually reached the target stop. */
   actualSec: number;
   /** Hidden truth for slicing evaluation results only (never a model input). */
@@ -189,10 +191,18 @@ export function simulateRun(sc: Scenario, opts: { extendedStopRate?: number } = 
     engine.step(dt, ctx);
     if (engine.t >= nextSample && engine.t < sc.startTime + SAMPLE_WINDOW_SEC) {
       nextSample += SAMPLE_INTERVAL_SEC;
-      for (const v of engine.vehicles) {
-        const obs = observe(v.id, v.fixes, engine.t);
+      const all = engine.vehicles.map((v) => observe(v.id, v.fixes, engine.t));
+      const fleet = all.filter((o): o is VehicleObservation => o !== null);
+      for (const [vi, v] of engine.vehicles.entries()) {
+        const obs = all[vi];
         if (!obs) continue;
-        const targets = r.shuffle(route.stops.map((s) => s.index)).slice(0, TARGETS_PER_SAMPLE);
+        // A bus already stopped at the target shows as "Boarding" in the app; its next
+        // arrival there is a full lap later, so those pairs are not ETA samples.
+        const boardingAt = obs.stationarySec > 0 ? obs.stationaryStop : null;
+        const targets = r
+          .shuffle(route.stops.map((s) => s.index))
+          .filter((i) => i !== boardingAt)
+          .slice(0, TARGETS_PER_SAMPLE);
         const recent = reports.filter((x) => engine.t - x.simT <= 20 * 60);
         for (const targetStop of targets) {
           pending.push({
@@ -204,6 +214,7 @@ export function simulateRun(sc: Scenario, opts: { extendedStopRate?: number } = 
             ctx,
             reports: recent,
             weekend,
+            fleet,
             truth: { extendedHoldActive: v.mode === "dwelling" && v.extendedHold > 0 },
           });
         }

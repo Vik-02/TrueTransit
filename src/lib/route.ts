@@ -93,6 +93,26 @@ export function expectedLayoverDeparture(arrivalT: number): number {
   return slot - arrivalT <= LAYOVER_MAX_REST_SEC ? slot : arrivalT + LAYOVER_TYPICAL_REST_SEC;
 }
 
+/**
+ * Minimum spacing between two buses leaving the same break point (s). A dispatcher-style
+ * assumption shared by the simulator and the fleet-aware ETA features; not a published UTS rule.
+ */
+export const LAYOVER_MIN_GAP_SEC = 6 * 60;
+
+/**
+ * Expected departure when other buses are already due to leave the same break point
+ * (`priorDepartures`): two buses don't take the same quarter-hour mark, and a bus waits
+ * at least LAYOVER_MIN_GAP_SEC after the previous one. With no prior departures this
+ * equals expectedLayoverDeparture().
+ */
+export function fleetLayoverDeparture(arrivalT: number, priorDepartures: number[]): number {
+  let slot = nextSlot(arrivalT + LAYOVER_MIN_REST_SEC);
+  while (priorDepartures.some((c) => Math.abs(c - slot) < 60)) slot += LAYOVER_SLOT_SEC;
+  const depart = slot - arrivalT <= LAYOVER_MAX_REST_SEC ? slot : arrivalT + LAYOVER_TYPICAL_REST_SEC;
+  const last = priorDepartures.length ? Math.max(...priorDepartures) : -Infinity;
+  return Math.max(depart, last + LAYOVER_MIN_GAP_SEC);
+}
+
 /** Boarding demand weight per stop (relative). Simulation assumption, not measured ridership. */
 const HIGH_DEMAND = [
   "Hereford",

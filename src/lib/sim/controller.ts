@@ -269,7 +269,7 @@ export class SimController {
       valid
         .map((obs) =>
           predictArrival(
-            { obs, targetStop: stop.index, ctx, now: t, weekend: this.engine.weekend, reports: sessionReports },
+            { obs, targetStop: stop.index, ctx, now: t, weekend: this.engine.weekend, reports: sessionReports, fleet: valid },
             { useNeuralNet: this.useNeuralNet },
           ),
         )

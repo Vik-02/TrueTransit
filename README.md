@@ -25,6 +25,8 @@ No API keys are needed. Optional keys are described in [Environment variables](#
 | `npm run train` | Regenerate synthetic data, train both networks, write weights + `src/data/evaluation.json` (~3 min) |
 | `npm run train:quick` | Small smoke-test training run (~5 s). **Overwrites the shipped weights with weaker ones**, so re-run `npm run train` afterwards |
 | `npm run evaluate` | Score the *saved* weights on unseen synthetic runs and on each demo scenario → `src/data/demo-scenarios.json` |
+| `npm run evaluate:heldout` | Score the ETA engine on freshly simulated runs (unseen seeds) |
+| `npm run coverage` | Tests plus a v8 coverage report for the Alpha modules (`coverage/`) |
 | `npm run lint` | ESLint |
 
 ---
@@ -68,31 +70,35 @@ All of it lives in `src/ai/eta/`:
 | File | Role |
 |---|---|
 | `observation.ts` | What a predictor may know: GPS fix history only (position, speed, stationary time, data age). The simulator's hidden state (planned dwell, hold length) is never used |
-| `features.ts` | One feature builder shared by training, evaluation and the browser. **17 core features**: remaining distance, stops between, recent and instantaneous speed, route progress, historical segment travel time, time of day (sin/cos), weekend, stationary minutes, time stationary beyond normal (dwell, or past expected break departure), GPS data age, at-stop flag, baseline estimate, **remaining break time** (if parked at a break point), **breaks ahead** before the stop, and **expected wait at those breaks** (from the quarter-hour rule). **4 context features**: traffic ahead (distance-weighted congestion), precipitation, event exposure, and weighted recent rider reports on the path |
+| `features.ts` | One feature builder shared by training, evaluation and the browser. **18 core features**: remaining distance, stops between, recent and instantaneous speed, route progress, historical segment travel time, time of day (sin/cos), weekend, stationary minutes, time stationary beyond normal (dwell, or past expected break departure), GPS data age, at-stop flag, baseline estimate, **remaining break time** (if parked at a break point), **breaks ahead** before the stop, and **expected wait at those breaks** (from the quarter-hour rule). **4 context features**: traffic ahead (distance-weighted congestion), precipitation, event exposure, and weighted recent rider reports on the path |
 | `baseline.ts` | Speed–distance baseline: `remaining / recent speed + 20 s × intermediate stops − GPS age`, with a typical speed substituted when crawling. Also the **fallback** |
 | `mlp.ts` | Feed-forward network inference (dense + ReLU), normalisation, model validation |
 | `trainer.ts` | From-scratch training: He init, mini-batch backprop, Adam, Huber loss, early stopping. Gradient-checked in tests |
 | `dataset.ts` | **Synthetic** data generator. Each run is an independent 75-min service window with random time of day, traffic incidents, network-wide jams, rain, arena events, extended holds, GPS dropouts and synthetic rider reports. Labels are the simulated bus's actual arrival time |
 | `predictor.ts` | In-app inference: the **displayed ETA is the context network's output**. Also computes the no-context network (for the "context +x min" note), the baseline, a calibrated 10–90% range, confidence, and delay status. Falls back to the baseline (labelled "Fallback formula") if weights are missing/invalid, inference fails, or the demo switch is off |
+| `../etaEngine.ts` | **ETA correction engine** (Issue #2): TransLoc fixes → route positions → observations → corrected ETAs. Detects driver breaks at Barracks Road and Runk ("Driver Break Active"), keeps the ETA from ending before the break does, adds "Delayed +Nm" badges, and scores itself on held-out runs |
 | `models/*.json` | Trained weights for both networks + historical segment times |
 
-**Evaluation protocol.** 320 synthetic runs (4 buses, 75-min windows, random conditions) are split **by run** into 70% train, 15% validation (early stopping and calibration), and 15% test, so no simulated trip contributes rows to more than one split. Both networks are scored on the same test runs.
+**Evaluation protocol.** 400 synthetic runs (4 buses, 75-min windows, random conditions) are split **by run** into 70% train, 15% validation (early stopping and calibration), and 15% test, so no simulated trip contributes rows to more than one split. Both networks are scored on the same test runs. Pairs where the bus is already stopped at the target stop are not samples: the app shows "Boarding" there, and the bus's next arrival at that stop is a full lap later.
 
-**Current results** (held-out synthetic test, 48 runs, 86,400 predictions, MAE in minutes):
+**How the network works.** It is a *correction model*: it predicts how far the actual travel time will differ from the schedule-aware typical time (historical segment times plus expected driver breaks), and the app adds that correction back. Break expectations are **fleet-aware**: using the other buses' GPS, a bus that reaches a break point behind another one can't take the same quarter-hour mark and leaves at least 6 min after it (a dispatcher-style assumption shared with the simulator).
+
+**Current results** (held-out synthetic test, 60 runs, 108,000 predictions, MAE in minutes):
 
 | Model | MAE |
 |---|---|
-| Speed–distance baseline (ignores driver breaks) | 6.92 |
-| Historical average + expected breaks (schedule-like) | 3.11 |
-| Neural net, no context | 2.77 |
-| Neural net + context (shown in app) | **2.69** |
+| Speed–distance baseline (ignores driver breaks) | 7.09 |
+| Historical average + expected breaks (schedule-like, fleet-aware) | 3.06 |
+| Neural net, no context | 2.69 |
+| Neural net + context (shown in app) | **2.48** |
 
-- 61% lower error than the speed–distance baseline. Much of that comes from the baseline not knowing about driver breaks.
-- Only 14% lower than the schedule-aware historical average, which is the fairer comparison.
-- Contextual features cut error by just 3% overall vs. the no-context network. They help more under heavy traffic, rain and events, and hurt slightly at 0–3 min.
-- The calibrated 10–90% range covered 79% of test arrivals.
+- 65% lower error than the speed–distance baseline. Much of that comes from the baseline not knowing about driver breaks.
+- 19% lower than the schedule-aware historical average, which is the fairer comparison.
+- Contextual features cut error by 8% overall vs. the no-context network, and by 12–15% under heavy traffic, rain and arena events.
+- The calibrated 10–90% range covered 81% of test arrivals.
+- **Alpha target (MAE ≤ 2.0 min): not met overall.** It is met on most demo scenarios (default 1.18, rain 1.72, arena event 1.70, extended stop 1.48; see the Analytics page) but not under heavy congestion (2.51). Long horizons (20+ min, MAE 3.4) dominate the error: when no quarter-hour mark fits, break length is random, and that can't be predicted from GPS.
 
-On demo scenarios (Analytics page), the historical average beats the network in the default and extended-stop scenarios, and the no-context network beats the context network in the rain scenario. Long horizons (20+ min) dominate the error, because break lengths and slot timing are random.
+`npm run evaluate:heldout` scores the engine on freshly simulated runs with unseen seeds (2.24 min on 48 runs).
 
 These numbers come from the simulator's assumptions; change those and the numbers change. They do **not** support or refute the 60% real-world hypothesis.
 

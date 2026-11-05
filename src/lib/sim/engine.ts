@@ -1,4 +1,4 @@
-import { LAYOVER_MAX_REST_SEC, LAYOVER_MIN_REST_SEC, LAYOVER_SLOT_SEC, nextSlot, route } from "../route";
+import { LAYOVER_MAX_REST_SEC, LAYOVER_MIN_GAP_SEC, LAYOVER_MIN_REST_SEC, LAYOVER_SLOT_SEC, nextSlot, route } from "../route";
 import {
   congestionSpeedFactor,
   effectiveCongestion,
@@ -86,8 +86,6 @@ export const DEFAULT_SIM_CONFIG: SimConfig = {
 const ACCEL = 1.0;
 const DECEL = 1.6;
 const MAX_FIXES = 60;
-/** Minimum spacing between two buses leaving the same layover point (s). Simulation assumption. */
-const MIN_LAYOVER_GAP_SEC = 6 * 60;
 
 export function isWeekend(dayOfWeek: number) {
   return dayOfWeek === 0 || dayOfWeek === 6;
@@ -192,9 +190,9 @@ export class SimEngine {
       let depart = nextSlot(this.t + LAYOVER_MIN_REST_SEC);
       while (claims.some((c) => Math.abs(c - depart) < 60)) depart += LAYOVER_SLOT_SEC;
       if (depart - this.t > LAYOVER_MAX_REST_SEC) depart = this.t + r.uniform(5, 10) * 60;
-      // Dispatcher-style spacing: don't leave within MIN_LAYOVER_GAP_SEC of the previous bus.
+      // Dispatcher-style spacing: don't leave within LAYOVER_MIN_GAP_SEC of the previous bus.
       const last = this.lastLayoverDeparture.get(stopIndex) ?? -Infinity;
-      depart = Math.max(depart, last + MIN_LAYOVER_GAP_SEC);
+      depart = Math.max(depart, last + LAYOVER_MIN_GAP_SEC);
       claims.push(depart);
       this.lastLayoverDeparture.set(stopIndex, depart);
       this.layoverClaims.set(stopIndex, claims);

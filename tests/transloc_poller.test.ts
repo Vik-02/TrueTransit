@@ -269,6 +269,13 @@ describe("RideSystems feed (the public UVA tracker's map feed)", () => {
     expect(night.timestamp).toBe(1793886146000);
   });
 
+  it("dates each report from its Seconds age when the clock is known (TimeStamp can be hours off)", () => {
+    const now = 1793904233000;
+    const skewed = [{ ...rideSystems[1], Seconds: 15, TimeStamp: "/Date(1793929433000-0700)/" }]; // 7 h ahead
+    const [bus] = parseRideSystemsVehicles(skewed, { now });
+    expect(bus.timestamp).toBe(now - 15_000);
+  });
+
   it("converts GroundSpeed from mph to m/s", () => {
     const [night] = parseRideSystemsVehicles(rideSystems);
     expect(night.speedMps).toBeCloseTo(14.00098423911 * 0.44704, 6);

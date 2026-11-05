@@ -116,8 +116,12 @@ function parseMsDate(x: unknown): number {
  * third-party use, so it may change without notice. Route IDs match UVA's GTFS route
  * IDs without the "TL-" prefix (Gold Line = 67). GroundSpeed is taken to be mph.
  * Buses flagged IsOnRoute=false (e.g. deadheading) are dropped.
+ *
+ * Report time: `TimeStamp` is unreliable. On 2026-11-05 it was correct overnight but
+ * read 7 h in the future that morning. `Seconds` (age of the report) stayed consistent,
+ * so when `now` is given the report time is `now - Seconds`; `TimeStamp` is the fallback.
  */
-export function parseRideSystemsVehicles(body: unknown, opts: { routeIds?: string[] } = {}): TelemetryFix[] {
+export function parseRideSystemsVehicles(body: unknown, opts: { routeIds?: string[]; now?: number } = {}): TelemetryFix[] {
   if (!Array.isArray(body)) throw new TranslocParseError("RideSystems response is not a vehicle list");
   const fixes: TelemetryFix[] = [];
   for (const raw of body) {
@@ -125,7 +129,9 @@ export function parseRideSystemsVehicles(body: unknown, opts: { routeIds?: strin
     const vehicleId = id(raw.VehicleID);
     const lat = num(raw.Latitude);
     const lon = num(raw.Longitude);
-    const timestamp = parseMsDate(raw.TimeStamp);
+    const ageSec = num(raw.Seconds);
+    const timestamp =
+      opts.now !== undefined && ageSec !== null && ageSec >= 0 ? opts.now - ageSec * 1000 : parseMsDate(raw.TimeStamp);
     if (vehicleId === null || lat === null || lon === null || !Number.isFinite(timestamp)) continue;
     const mph = num(raw.GroundSpeed);
     fixes.push({
@@ -144,7 +150,7 @@ export function parseRideSystemsVehicles(body: unknown, opts: { routeIds?: strin
 }
 
 /** Parse either supported format: a RideSystems vehicle array or a TransLoc OpenAPI 1.2 body. */
-export function parseVehicles(body: unknown, opts: { routeIds?: string[] } = {}): TelemetryFix[] {
+export function parseVehicles(body: unknown, opts: { routeIds?: string[]; now?: number } = {}): TelemetryFix[] {
   return Array.isArray(body) ? parseRideSystemsVehicles(body, opts) : parseTranslocVehicles(body, opts);
 }
 
@@ -282,7 +288,7 @@ export class TranslocPoller {
         cache: "no-store",
       });
       if (!res.ok) throw new Error(`TransLoc HTTP ${res.status}`);
-      return parseVehicles(await res.json(), { routeIds: this.routeIds });
+      return parseVehicles(await res.json(), { routeIds: this.routeIds, now: this.now() });
     } catch (e) {
       if (timedOut) throw new Error(`TransLoc request timed out after ${this.timeoutMs} ms`);
       throw e;

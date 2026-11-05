@@ -4,7 +4,8 @@ import { ExtendedStopDetector, type StationaryEvent } from "@/ai/detection";
 import { observe, type VehicleObservation } from "@/ai/eta/observation";
 import { EtaEngine, type CorrectedEta } from "@/ai/etaEngine";
 import { makeReport, type ReportCategory, type RiderReport } from "../reports";
-import { DEFAULT_SIM_CONFIG, SimEngine, type ArrivalEvent } from "./engine";
+import { DEFAULT_SIM_CONFIG, SimEngine, isWeekend, type ArrivalEvent, type SimConfig } from "./engine";
+import { serviceClock } from "@/ai/etaEngine";
 
 /**
  * Browser-side controller: owns the deterministic simulation, context inputs,
@@ -109,6 +110,12 @@ const DEMO_CONGESTION_BOOST = 0.55;
 const DEMO_HOLD_SEC = 7 * 60;
 const REPORTS_KEY = "truetransit.reports.v1";
 
+/** Simulation start matching the given moment in Charlottesville (America/New_York). */
+export function liveStartConfig(epochMs: number = Date.now()): Pick<SimConfig, "startTime" | "dayOfWeek"> {
+  const c = serviceClock(epochMs);
+  return { startTime: Math.floor(c.secondsOfDay), dayOfWeek: c.dayOfWeek };
+}
+
 export class SimController {
   private engine!: SimEngine;
   private detector = new ExtendedStopDetector();
@@ -144,7 +151,10 @@ export class SimController {
   observations: (VehicleObservation | null)[] = [];
   private version = 0;
 
-  constructor() {
+  private startDay = DEFAULT_SIM_CONFIG.dayOfWeek;
+
+  /** `clock` returns the current epoch ms; the simulation starts (and resets) at that moment. */
+  constructor(private readonly clock: () => number = Date.now) {
     this.reset(true);
   }
 
@@ -190,7 +200,9 @@ export class SimController {
     this.useNeuralNet = true;
     this.speed = 1;
     this.running = true;
-    this.engine = new SimEngine({ ...DEFAULT_SIM_CONFIG }, this.context(DEFAULT_SIM_CONFIG.startTime - DEFAULT_SIM_CONFIG.warmupSec));
+    const start = liveStartConfig(this.clock());
+    this.startDay = start.dayOfWeek;
+    this.engine = new SimEngine({ ...DEFAULT_SIM_CONFIG, ...start }, this.context(start.startTime - DEFAULT_SIM_CONFIG.warmupSec));
     this.engine.arrivalLimit = 500;
     this.engine.onArrival = (e) => this.resolveArrival(e);
     this.detector.reset();
@@ -233,7 +245,7 @@ export class SimController {
 
   context(t = this.engine?.t ?? DEFAULT_SIM_CONFIG.startTime): ContextState {
     const hour = (t / 3600) % 24;
-    const weekend = this.engine?.weekend ?? false;
+    const weekend = isWeekend(this.startDay);
     const useGoogle = this.trafficMode === "google" && this.googleTraffic?.available && this.googleTraffic.congestion;
     const congestion = Object.fromEntries(
       CORRIDORS.map(({ id }) => [id, useGoogle ? this.googleTraffic!.congestion![id] : simulatedCongestion(id, hour, weekend)]),

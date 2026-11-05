@@ -52,7 +52,7 @@ export function DemoControls({ sim, selectedStop, className, defaultOpen = true 
               type="button"
               onClick={() => {
                 c.reset();
-                toast("Simulation reset", { description: "Back to Tuesday 8:05 AM with default conditions." });
+                toast("Simulation reset", { description: "Restarted at the current time with default conditions." });
               }}
               className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-navy transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
             >

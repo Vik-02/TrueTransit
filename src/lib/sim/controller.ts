@@ -2,7 +2,7 @@ import { CORRIDORS, route, type Corridor } from "../route";
 import { effectiveCongestion, simulatedCongestion, type ContextState, type DataSource } from "../context";
 import { ExtendedStopDetector, type StationaryEvent } from "@/ai/detection";
 import { observe, type VehicleObservation } from "@/ai/eta/observation";
-import { predictArrival, type EtaPrediction } from "@/ai/eta/predictor";
+import { EtaEngine, type CorrectedEta } from "@/ai/etaEngine";
 import { makeReport, type ReportCategory, type RiderReport } from "../reports";
 import { DEFAULT_SIM_CONFIG, SimEngine, type ArrivalEvent } from "./engine";
 
@@ -30,6 +30,14 @@ export interface GoogleTraffic {
   congestion?: Record<Corridor, number>;
   fetchedAt?: string;
   error?: string;
+}
+
+/** Status of the TransLoc vehicle feed (/api/vehicles). Shuttles stay simulated either way. */
+export interface VehicleFeedStatus {
+  configured: boolean;
+  status?: "live" | "cached" | "unavailable";
+  vehicleCount?: number;
+  error?: string | null;
 }
 
 export interface VehicleView {
@@ -75,8 +83,9 @@ export interface Snapshot {
   ctx: ContextState;
   liveWeather: LiveWeather | null;
   googleTraffic: GoogleTraffic | null;
+  vehicleFeed: VehicleFeedStatus | null;
   vehicles: VehicleView[];
-  predictionsByStop: EtaPrediction[][];
+  predictionsByStop: CorrectedEta[][];
   activeStationary: StationaryEvent[];
   extendedLog: StationaryEvent[];
   reports: RiderReport[];
@@ -103,6 +112,8 @@ const REPORTS_KEY = "truetransit.reports.v1";
 export class SimController {
   private engine!: SimEngine;
   private detector = new ExtendedStopDetector();
+  /** ETA correction engine (Issue #2): neural net + driver-break compensation + badges. */
+  private eta = new EtaEngine();
   private listeners = new Set<() => void>();
   private snapshot!: Snapshot;
   private raf = 0;
@@ -124,11 +135,12 @@ export class SimController {
   trafficMode: TrafficMode = "simulated";
   liveWeather: LiveWeather | null = null;
   googleTraffic: GoogleTraffic | null = null;
+  vehicleFeed: VehicleFeedStatus | null = null;
   reports: RiderReport[] = [];
   sessionId = "";
   onlineErrors: OnlineError[] = [];
   history: HistoryPoint[] = [];
-  predictionsByStop: EtaPrediction[][] = [];
+  predictionsByStop: CorrectedEta[][] = [];
   observations: (VehicleObservation | null)[] = [];
   private version = 0;
 
@@ -209,6 +221,13 @@ export class SimController {
     } catch (e) {
       this.googleTraffic = { available: false, configured: false, error: String(e) };
     }
+    try {
+      const res = await fetch("/api/vehicles");
+      const body = (await res.json()) as VehicleFeedStatus & { vehicles?: unknown[] };
+      this.vehicleFeed = { configured: body.configured, status: body.status, vehicleCount: body.vehicles?.length, error: body.error };
+    } catch (e) {
+      this.vehicleFeed = { configured: false, error: String(e) };
+    }
     this.publish();
   }
 
@@ -265,15 +284,10 @@ export class SimController {
     const valid = this.observations.filter((o): o is VehicleObservation => o !== null);
     this.detector.update(valid, t);
     const sessionReports = this.reports.filter((r) => r.sessionId === this.sessionId);
+    this.eta.useNeuralNet = this.useNeuralNet;
+    const opts = { ctx, reports: sessionReports, weekend: this.engine.weekend, fleet: valid };
     this.predictionsByStop = route.stops.map((stop) =>
-      valid
-        .map((obs) =>
-          predictArrival(
-            { obs, targetStop: stop.index, ctx, now: t, weekend: this.engine.weekend, reports: sessionReports, fleet: valid },
-            { useNeuralNet: this.useNeuralNet },
-          ),
-        )
-        .sort((a, b) => a.etaSec - b.etaSec),
+      valid.map((obs) => this.eta.predictFor(obs, stop.index, t, opts)).sort((a, b) => a.etaSec - b.etaSec),
     );
   }
 
@@ -448,6 +462,7 @@ export class SimController {
       ctx: this.context(),
       liveWeather: this.liveWeather,
       googleTraffic: this.googleTraffic,
+      vehicleFeed: this.vehicleFeed,
       vehicles: this.engine.vehicles.map((v, i) => {
         const p = route.pointAt(v.s);
         return {

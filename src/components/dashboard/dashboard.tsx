@@ -1,14 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { ExternalLink, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { route } from "@/lib/route";
 import { useSim } from "@/lib/sim/store";
+import type { Snapshot } from "@/lib/sim/controller";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SectionTitle } from "@/components/bits";
-import { ArrivalsPanel } from "./arrivals-panel";
+import { StopDetailsView, StopList } from "@/components/StopDetailsView";
 import { ConditionsPanel } from "./conditions-panel";
 import { AlertsPanel } from "./alerts-panel";
 import { DemoControls } from "./demo-controls";
@@ -95,8 +96,19 @@ export function Dashboard() {
 
           <section>
             <SectionTitle>Arriving</SectionTitle>
-            {sim ? <ArrivalsPanel sim={sim} stopIndex={selectedStop} /> : <PanelSkeleton />}
+            {sim ? <Arrivals sim={sim} stopIndex={selectedStop} /> : <PanelSkeleton />}
           </section>
+
+          {sim && (
+            <details className="group">
+              <summary className="mb-2.5 flex cursor-pointer list-none items-center justify-between gap-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase [&::-webkit-details-marker]:hidden">
+                All stops · next bus
+                <span className="text-[11px] font-medium tracking-normal normal-case group-open:hidden">Show</span>
+                <span className="hidden text-[11px] font-medium tracking-normal normal-case group-open:inline">Hide</span>
+              </summary>
+              <StopList etasByStop={sim.predictionsByStop} selectedStop={selectedStop} onSelectStop={setSelectedStop} />
+            </details>
+          )}
 
           <section>
             <SectionTitle>Unusual stops</SectionTitle>
@@ -118,11 +130,31 @@ export function Dashboard() {
 
           <p className="pb-2 text-[11px] leading-relaxed text-muted-foreground">
             Route and stops from OpenStreetMap (UTS Gold Line relation), cross-checked with the UVA P&amp;T 2025 Bus Book.
-            Shuttle movement is a deterministic simulation, not live UTS GPS.
+            Shuttle movement is a deterministic simulation, not live UTS GPS.{" "}
+            {sim?.vehicleFeed?.configured
+              ? `TransLoc feed connected (${sim.vehicleFeed.status ?? "unknown"}, ${sim.vehicleFeed.vehicleCount ?? 0} buses); not yet used for the map.`
+              : "TransLoc vehicle feed not configured."}
           </p>
         </div>
       </aside>
     </div>
+  );
+}
+
+/** AI-corrected arrivals for the selected stop (Issue #3). */
+function Arrivals({ sim, stopIndex }: { sim: Snapshot; stopIndex: number }) {
+  const labels = useMemo(() => Object.fromEntries(sim.vehicles.map((v) => [v.id, v.label])), [sim.vehicles]);
+  const extended = sim.activeStationary.filter((e) => e.category === "possible-extended-stop").map((e) => e.vehicleId);
+  return (
+    <StopDetailsView
+      stopIndex={stopIndex}
+      etas={sim.predictionsByStop[stopIndex] ?? []}
+      asOf={sim.t}
+      clockRate={sim.running ? sim.speed : 0}
+      vehicleLabels={labels}
+      extendedVehicleIds={extended}
+      dataSource="simulated"
+    />
   );
 }
 

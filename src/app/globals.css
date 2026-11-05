@@ -1,0 +1,168 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-navy: var(--navy);
+  --color-navy-600: var(--navy-600);
+  --color-navy-50: var(--navy-50);
+  --color-orange: var(--orange);
+  --color-orange-600: var(--orange-600);
+  --color-orange-50: var(--orange-50);
+  --color-gold-line: var(--gold-line);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-inter);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  /* TrueTransit brand: UVA-inspired navy + orange on light neutrals */
+  --navy: #232d4b;
+  --navy-600: #2f3b61;
+  --navy-50: #eef0f5;
+  --orange: #e57200;
+  --orange-600: #c96400;
+  --orange-50: #fdf1e6;
+  --gold-line: #d4a017;
+  --success: #15803d;
+  --warning: #b45309;
+  --danger: #b91c1c;
+
+  --background: #f6f7f9;
+  --foreground: #1b2238;
+  --card: #ffffff;
+  --card-foreground: #1b2238;
+  --popover: #ffffff;
+  --popover-foreground: #1b2238;
+  --primary: #232d4b;
+  --primary-foreground: #ffffff;
+  --secondary: #eef0f5;
+  --secondary-foreground: #232d4b;
+  --muted: #f1f3f6;
+  --muted-foreground: #5f6780;
+  --accent: #fdf1e6;
+  --accent-foreground: #9a4a00;
+  --destructive: #b91c1c;
+  --border: #e3e6ec;
+  --input: #d9dde5;
+  --ring: #e57200;
+  --chart-1: #232d4b;
+  --chart-2: #e57200;
+  --chart-3: #6b7a99;
+  --chart-4: #d4a017;
+  --chart-5: #94a3b8;
+  --radius: 0.625rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1b2238;
+  --sidebar-primary: #232d4b;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f1f3f6;
+  --sidebar-accent-foreground: #232d4b;
+  --sidebar-border: #e3e6ec;
+  --sidebar-ring: #e57200;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+/* ---------- Leaflet ---------- */
+.leaflet-container {
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  background: #eef0f3;
+}
+.tt-basemap {
+  filter: saturate(0.35) brightness(1.03) contrast(0.92);
+}
+.leaflet-control-attribution {
+  font-size: 10px;
+  background: rgb(255 255 255 / 0.8) !important;
+  border-radius: 6px 0 0 0;
+}
+.tt-bus-marker,
+.tt-stop-marker {
+  background: transparent;
+  border: none;
+}
+.tt-bus-marker .tt-bus {
+  transition: transform 120ms linear;
+}
+.tt-stop-marker:focus-visible {
+  outline: none;
+}
+.leaflet-tooltip.tt-tooltip {
+  background: var(--navy);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 6px 20px rgb(15 23 42 / 0.18);
+}
+.leaflet-tooltip.tt-tooltip::before {
+  display: none;
+}
+
+@keyframes tt-pulse {
+  0% { transform: scale(0.6); opacity: 0.55; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+.tt-pulse {
+  animation: tt-pulse 1.8s ease-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tt-pulse { animation: none; }
+  .tt-bus-marker .tt-bus { transition: none; }
+}

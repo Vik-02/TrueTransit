@@ -1,0 +1,178 @@
+# TrueTransit: UVA Gold Line MVP
+
+TrueTransit is a shuttle-tracking web app for University of Virginia students. It shows the UTS **Gold Line** on an interactive map, simulated shuttles moving along the real route, and arrival predictions from a **small neural network** that uses contextual inputs (traffic, weather, campus events, rider reports) and GPS stop-pattern features.
+
+> **Demo build.** Shuttle positions are a deterministic simulation; no live UTS vehicle feed is connected, and the UI never labels simulated data as live. The ETA model is trained and evaluated on **synthetic** simulated trips, not real UVA shuttle history.
+
+---
+
+## Quick start
+
+Requires Node.js 20+ (built with Node 26 / npm 11).
+
+```bash
+npm install
+npm run dev          # http://localhost:3000
+```
+
+No API keys are needed. Optional keys are described in [Environment variables](#environment-variables).
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Development server |
+| `npm run build && npm start` | Production build + server |
+| `npm test` | Unit tests (route data, simulation, backprop gradient check, ETA behaviour, detection, reports) |
+| `npm run train` | Regenerate synthetic data, train both networks, write weights + `src/data/evaluation.json` (~3 min) |
+| `npm run train:quick` | Small smoke-test training run (~5 s). **Overwrites the shipped weights with weaker ones**, so re-run `npm run train` afterwards |
+| `npm run evaluate` | Score the *saved* weights on unseen synthetic runs and on each demo scenario → `src/data/demo-scenarios.json` |
+| `npm run lint` | ESLint |
+
+---
+
+## What's in the app
+
+**Map (`/`)**
+- Leaflet + OpenStreetMap map of the Gold Line with the 28 official stops (including the current Scott Stadium detour), direction chevrons, driver break points, zoom and fit-to-route controls, and a legend.
+- **Map source switch:** *TrueTransit (simulated)* or *Official live (TransLoc)*, which embeds the public UTS tracker page unmodified. Its buses are real; TrueTransit predictions are not applied to it.
+- Four simulated shuttles (TransLoc showed four on the Gold Line on 2026-11-03) move smoothly along the route geometry (never teleporting), with acceleration, braking, stop dwell, **driver breaks** at the Barracks Road Shopping Center (McDonald's) stop and Hereford Dr @ Runk Dining Hall, and occasional GPS dropouts.
+- Select a stop (dropdown or click the map) to see each shuttle's ETA, clock time, 10–90% range, confidence, delay status vs. typical travel time, stops away, GPS age, and context notes. Expand a card to see the neural-net, no-context-net, baseline, and historical estimates side by side.
+- **Conditions**: corridor traffic, weather, campus events, rider reports. Each value is tagged with its source (Simulated / Demo control / Open-Meteo / Google Routes / Rider reports).
+- **Unusual stops**: possible extended stops detected from GPS movement history, always marked *Inferred*.
+- **Report an issue**: anonymous rider reports (no personal info collected).
+- **Demo controls** (bottom-left of the map on desktop, end of the panel on mobile): pause/resume, 1×/5×/15× speed, traffic congestion, JPJ Arena event, weather (Clear / Rain / Live), neural network on/off (shows the fallback), trigger extended stop, reset.
+
+**Analytics (`/analytics`)**: held-out model evaluation (baseline vs. historical average vs. NN without context vs. NN with context), error by horizon, context ablation by condition, demo-scenario scores, live session accuracy, traffic over time, system health, extended-stop events, and rider reports. Every figure is tagged *Model evaluation · synthetic data*, *Simulated session*, or *Project target · hypothesis*.
+
+---
+
+## Route data: what is verified and what is not
+
+| Item | Status | Source |
+|---|---|---|
+| **Stop names and order (28 stops, incl. detour)** | **Verified (official)** | Public UTS live tracker, [uva.transloc.com/routes/67/stops](https://uva.transloc.com/routes/67/stops) (route 67 = Gold Line), read 2026-11-03 |
+| Gold Line exists; streets and destinations served | **Verified (official)** | UVA Parking & Transportation [transit routes page](https://parking.virginia.edu/transitroutes) and the 2025 *UTS Bus Book* PDF (parking.virginia.edu) |
+| Service frequency (weekday 10 min peak, etc.) | **Verified (official)** | 2025 UTS Bus Book |
+| Route geometry (10.1 km loop) | **Derived** | Routed stop-to-stop over the OpenStreetMap road network, respecting one-way streets. Loop behind McDonald's at Barracks Road Shopping Center per team field knowledge |
+| 23 stop coordinates | **Community data** | OSM UTS stop nodes, all within 14 m of the road. Some are renamed in the current UTS list (Rothery Rd → Emmet/Ivy Garage, Ridley Hall → Contemplative Commons, JPJ West Lot → JPJ West Entrance) |
+| 5 stop coordinates | **Approximate** | Barracks Road Shopping Center, Jeffersonian Apts, Law School, North Grounds Rec (SB), Faulkner Apts (SB): not in OSM; placed by hand and flagged `approximate: true` |
+| Driver breaks | **Team observation** | Breaks at the Shopping Center (McDonald's) stop and Runk Dining Hall, leaving 5–10 min later, usually on :00/:15/:30/:45. Not a published UTS schedule |
+
+Live bus positions are **not** pulled from TransLoc. Its data feed is a private API, and using it needs UTS/TransLoc permission. The app only embeds the public tracker page. The data is in `src/data/gold-line.json`, with provenance in its `meta` block.
+
+---
+
+## ETA prediction engine
+
+All of it lives in `src/ai/eta/`:
+
+| File | Role |
+|---|---|
+| `observation.ts` | What a predictor may know: GPS fix history only (position, speed, stationary time, data age). The simulator's hidden state (planned dwell, hold length) is never used |
+| `features.ts` | One feature builder shared by training, evaluation and the browser. **17 core features**: remaining distance, stops between, recent and instantaneous speed, route progress, historical segment travel time, time of day (sin/cos), weekend, stationary minutes, time stationary beyond normal (dwell, or past expected break departure), GPS data age, at-stop flag, baseline estimate, **remaining break time** (if parked at a break point), **breaks ahead** before the stop, and **expected wait at those breaks** (from the quarter-hour rule). **4 context features**: traffic ahead (distance-weighted congestion), precipitation, event exposure, and weighted recent rider reports on the path |
+| `baseline.ts` | Speed–distance baseline: `remaining / recent speed + 20 s × intermediate stops − GPS age`, with a typical speed substituted when crawling. Also the **fallback** |
+| `mlp.ts` | Feed-forward network inference (dense + ReLU), normalisation, model validation |
+| `trainer.ts` | From-scratch training: He init, mini-batch backprop, Adam, Huber loss, early stopping. Gradient-checked in tests |
+| `dataset.ts` | **Synthetic** data generator. Each run is an independent 75-min service window with random time of day, traffic incidents, network-wide jams, rain, arena events, extended holds, GPS dropouts and synthetic rider reports. Labels are the simulated bus's actual arrival time |
+| `predictor.ts` | In-app inference: the **displayed ETA is the context network's output**. Also computes the no-context network (for the "context +x min" note), the baseline, a calibrated 10–90% range, confidence, and delay status. Falls back to the baseline (labelled "Fallback formula") if weights are missing/invalid, inference fails, or the demo switch is off |
+| `models/*.json` | Trained weights for both networks + historical segment times |
+
+**Evaluation protocol.** 320 synthetic runs (4 buses, 75-min windows, random conditions) are split **by run** into 70% train, 15% validation (early stopping and calibration), and 15% test, so no simulated trip contributes rows to more than one split. Both networks are scored on the same test runs.
+
+**Current results** (held-out synthetic test, 48 runs, 86,400 predictions, MAE in minutes):
+
+| Model | MAE |
+|---|---|
+| Speed–distance baseline (ignores driver breaks) | 6.92 |
+| Historical average + expected breaks (schedule-like) | 3.11 |
+| Neural net, no context | 2.77 |
+| Neural net + context (shown in app) | **2.69** |
+
+- 61% lower error than the speed–distance baseline. Much of that comes from the baseline not knowing about driver breaks.
+- Only 14% lower than the schedule-aware historical average, which is the fairer comparison.
+- Contextual features cut error by just 3% overall vs. the no-context network. They help more under heavy traffic, rain and events, and hurt slightly at 0–3 min.
+- The calibrated 10–90% range covered 79% of test arrivals.
+
+On demo scenarios (Analytics page), the historical average beats the network in the default and extended-stop scenarios, and the no-context network beats the context network in the rain scenario. Long horizons (20+ min) dominate the error, because break lengths and slot timing are random.
+
+These numbers come from the simulator's assumptions; change those and the numbers change. They do **not** support or refute the 60% real-world hypothesis.
+
+---
+
+## Extended-stop detection
+
+`src/ai/detection.ts` works from GPS movement history (stationary within 8 m):
+
+- **Driver break:** parked at one of the two known break points and not later than 6 min past the expected departure. Shown as "Driver break · leaves ~10:45", labelled as a typical break point from team observation.
+- **Possible extended stop:** stationary ≥150 s at an ordinary stop, ≥180 s away from a stop, or still parked at a break point more than 6 min after the expected departure.
+
+Every event is `confirmed: false`. GPS alone cannot tell *why* a bus is parked, so nothing is labelled a confirmed driver break.
+
+**Break departure rule** (`expectedLayoverDeparture` in `src/lib/route.ts`, shared by the simulator, the model and detection): leave on the first quarter-hour mark that is 4–12 min after arriving; if none falls in that window, leave after a typical 7.5-min rest. The simulator also keeps at least 6 min between two buses leaving the same break point.
+
+## What "On time / slower / Delayed" means
+
+Each arrival card compares the neural-network ETA with the **typical** trip from the bus's current position to the stop: the usual moving time between stops (historical averages from simulated runs) plus the expected driver breaks on the way. It is not the speed–distance formula, and UTS publishes no Gold Line timetable to compare against.
+
+| Label | ETA vs typical |
+|---|---|
+| On time | up to 1.5 min longer (or faster) |
+| ~N min slower | 1.5–4 min longer |
+| Delayed ~N min | more than 4 min longer |
+
+Hover the label in the app to see the typical time for that trip.
+
+## Rider reports
+
+Categories: delayed, did not stop, possible extended stop, crowded, other. A free-text "Other" report is categorised **locally** by keyword (no AI service). Reports are stored in the browser's `localStorage`. Reports from the current simulation session within the last 20 simulated minutes, on stops along a bus's path (or naming that bus), feed the network's `reportsAhead` input, weighted by category and age. The arrival card says when reports were factored in.
+
+---
+
+## Environment variables
+
+Copy `.env.example` to `.env.local`. **All are optional.**
+
+| Variable | Used by | Without it |
+|---|---|---|
+| `GOOGLE_MAPS_API_KEY` | `/api/traffic` (server only) | Traffic is a deterministic simulated time-of-day pattern, labelled *Simulated* |
+
+**Google Routes API setup.** Create a key in Google Cloud Console, enable the **Routes API**, and restrict the key to that API (and to your server's IPs if possible). Never expose it with `NEXT_PUBLIC_`. The route calls `computeRoutes` three times (one per corridor) and caches for 5 minutes per server instance, i.e. about 860 calls per day per instance at most. Check current Google Maps Platform pricing and set a quota cap. Google's travel times describe **cars on nearby roads**: they are used only as a model input and are never drawn as or substituted for the shuttle route.
+
+**Weather** comes from [Open-Meteo](https://open-meteo.com) (free, no key), cached for 10 minutes. It is only applied to the simulation when the presenter picks *Live* in demo controls. The default is simulated *Clear*, so the demo is repeatable.
+
+## Deploying to Vercel
+
+1. Push the repo to GitHub and import it in Vercel (framework preset: Next.js).
+2. Optionally add `GOOGLE_MAPS_API_KEY` under Project → Settings → Environment Variables.
+3. Deploy. No database is needed; trained weights ship in the repo.
+
+Map tiles come from the public OpenStreetMap tile server. Its [usage policy](https://operations.osmfoundation.org/policies/tiles/) suits a demo. For real traffic, switch to a commercial tile provider.
+
+---
+
+## Project structure
+
+```
+src/
+  app/                    pages (/, /analytics) and thin API route handlers
+  services/               external data ingestion: weather (Open-Meteo), traffic (Google Routes)
+  ai/eta/                 features, baseline, MLP, trainer, dataset, predictor, trained weights
+  ai/detection.ts         extended-stop / driver-break detection
+  components/dashboard/   map, arrivals, conditions, alerts, demo controls, report dialog
+  components/analytics/   analytics page and charts
+  data/                   gold-line.json (route), evaluation.json, demo-scenarios.json
+  lib/route.ts            route geometry, stops, segments
+  lib/context.ts          traffic / weather / event context + simulated patterns
+  lib/sim/                deterministic engine, browser controller, React store
+  lib/reports.ts          rider reports + local categorisation
+scripts/                  train.ts, evaluate.ts
+tests/                    Vitest unit, integration and component tests (React Testing Library)
+```
+
+## Known limitations
+
+- No live vehicle data. Everything about shuttle movement is simulated.
+- The ETA model is trained only on synthetic data from this simulator. Its accuracy on real UTS buses is unknown, and it would need retraining on real GPS and arrival history.
+- Gold Line only. Other routes appear in the selector but are disabled.
+- Route and stops come from OpenStreetMap community data and may lag UTS detours.
+- Rider reports live in one browser; there is no shared backend or moderation.
+- Campus events are a demo toggle, not a real event feed.

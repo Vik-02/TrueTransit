@@ -1,0 +1,235 @@
+{
+ "generatedAt": "2026-11-03T21:51:37.382Z",
+ "kind": "model-evaluation-synthetic",
+ "disclaimer": "All numbers are measured on SYNTHETIC trips produced by the TrueTransit simulator. They show the model works on simulated dynamics; they are not real-world UVA results.",
+ "dataset": {
+  "runs": 320,
+  "trainRuns": 224,
+  "valRuns": 48,
+  "testRuns": 48,
+  "trainSamples": 403189,
+  "valSamples": 86400,
+  "testSamples": 86400,
+  "splitBy": "simulation run (each run is an independent 75-minute service window; no run contributes to more than one split)",
+  "sampleEverySec": 30
+ },
+ "historicalAverage": {
+  "description": "Typical travel time from position to stop: mean segment times from the training runs plus expected layover rests from the quarter-hour departure rule (a schedule-like reference, no real-time speed)"
+ },
+ "baseline": {
+  "description": "Remaining distance / recent average speed (typical speed if crawling) + fixed dwell per intermediate stop",
+  "params": {
+   "typicalSpeedMps": 7,
+   "minUsableSpeedMps": 3,
+   "dwellPerStopSec": 20
+  }
+ },
+ "model": {
+  "architecture": "MLP 22-48-24-1 (ReLU), Huber loss, Adam",
+  "contextFeatures": [
+   "trafficAhead",
+   "precipitation",
+   "eventExposure",
+   "reportsAhead"
+  ],
+  "coreFeatures": [
+   "remainingKm",
+   "stopsBetween",
+   "avgSpeed60",
+   "fixSpeed",
+   "routeProgress",
+   "historicalTravelMin",
+   "hourSin",
+   "hourCos",
+   "weekend",
+   "stationaryMin",
+   "extendedExcessMin",
+   "freshnessMin",
+   "atStop",
+   "baselineEtaMin",
+   "layoverWaitMin",
+   "layoversAhead",
+   "layoverWaitAheadMin",
+   "typicalMin"
+  ],
+  "contextBestEpoch": 11,
+  "noContextBestEpoch": 17
+ },
+ "overall": {
+  "label": "All test samples",
+  "n": 86400,
+  "baselineMae": 6.923,
+  "historicalAvgMae": 3.108,
+  "nnContextVsHistoricalPct": 13.6,
+  "nnNoContextMae": 2.772,
+  "nnContextMae": 2.685,
+  "nnContextVsBaselinePct": 61.2,
+  "nnNoContextVsBaselinePct": 60,
+  "contextVsNoContextPct": 3.1
+ },
+ "byHorizon": [
+  {
+   "label": "0-3 min",
+   "n": 5680,
+   "baselineMae": 0.636,
+   "historicalAvgMae": 0.495,
+   "nnContextVsHistoricalPct": 3.2,
+   "nnNoContextMae": 0.419,
+   "nnContextMae": 0.48,
+   "nnContextVsBaselinePct": 24.5,
+   "nnNoContextVsBaselinePct": 34.2,
+   "contextVsNoContextPct": -14.6
+  },
+  {
+   "label": "3-6 min",
+   "n": 5466,
+   "baselineMae": 1.946,
+   "historicalAvgMae": 0.989,
+   "nnContextVsHistoricalPct": 26.8,
+   "nnNoContextMae": 0.727,
+   "nnContextMae": 0.724,
+   "nnContextVsBaselinePct": 62.8,
+   "nnNoContextVsBaselinePct": 62.6,
+   "contextVsNoContextPct": 0.4
+  },
+  {
+   "label": "6-10 min",
+   "n": 7143,
+   "baselineMae": 3.424,
+   "historicalAvgMae": 1.482,
+   "nnContextVsHistoricalPct": 21.5,
+   "nnNoContextMae": 1.211,
+   "nnContextMae": 1.163,
+   "nnContextVsBaselinePct": 66,
+   "nnNoContextVsBaselinePct": 64.6,
+   "contextVsNoContextPct": 3.9
+  },
+  {
+   "label": "10-15 min",
+   "n": 8989,
+   "baselineMae": 4.483,
+   "historicalAvgMae": 1.902,
+   "nnContextVsHistoricalPct": 9.2,
+   "nnNoContextMae": 1.796,
+   "nnContextMae": 1.726,
+   "nnContextVsBaselinePct": 61.5,
+   "nnNoContextVsBaselinePct": 59.9,
+   "contextVsNoContextPct": 3.9
+  },
+  {
+   "label": "15-20 min",
+   "n": 9063,
+   "baselineMae": 5.136,
+   "historicalAvgMae": 2.265,
+   "nnContextVsHistoricalPct": 1.9,
+   "nnNoContextMae": 2.259,
+   "nnContextMae": 2.222,
+   "nnContextVsBaselinePct": 56.7,
+   "nnNoContextVsBaselinePct": 56,
+   "contextVsNoContextPct": 1.6
+  },
+  {
+   "label": "20+ min",
+   "n": 50059,
+   "baselineMae": 9.441,
+   "historicalAvgMae": 4.238,
+   "nnContextVsHistoricalPct": 14.5,
+   "nnNoContextMae": 3.753,
+   "nnContextMae": 3.622,
+   "nnContextVsBaselinePct": 61.6,
+   "nnNoContextVsBaselinePct": 60.2,
+   "contextVsNoContextPct": 3.5
+  }
+ ],
+ "byCondition": [
+  {
+   "label": "Heavy traffic (any corridor > 0.5)",
+   "n": 24384,
+   "baselineMae": 7.373,
+   "historicalAvgMae": 3.869,
+   "nnContextVsHistoricalPct": 21.7,
+   "nnNoContextMae": 3.235,
+   "nnContextMae": 3.03,
+   "nnContextVsBaselinePct": 58.9,
+   "nnNoContextVsBaselinePct": 56.1,
+   "contextVsNoContextPct": 6.3
+  },
+  {
+   "label": "Light traffic",
+   "n": 62016,
+   "baselineMae": 6.746,
+   "historicalAvgMae": 2.809,
+   "nnContextVsHistoricalPct": 9.3,
+   "nnNoContextMae": 2.59,
+   "nnContextMae": 2.549,
+   "nnContextVsBaselinePct": 62.2,
+   "nnNoContextVsBaselinePct": 61.6,
+   "contextVsNoContextPct": 1.6
+  },
+  {
+   "label": "Rain",
+   "n": 21504,
+   "baselineMae": 7.365,
+   "historicalAvgMae": 3.652,
+   "nnContextVsHistoricalPct": 18.4,
+   "nnNoContextMae": 3.018,
+   "nnContextMae": 2.98,
+   "nnContextVsBaselinePct": 59.5,
+   "nnNoContextVsBaselinePct": 59,
+   "contextVsNoContextPct": 1.3
+  },
+  {
+   "label": "Arena event active",
+   "n": 3948,
+   "baselineMae": 8.288,
+   "historicalAvgMae": 4.654,
+   "nnContextVsHistoricalPct": 26.1,
+   "nnNoContextMae": 3.785,
+   "nnContextMae": 3.441,
+   "nnContextVsBaselinePct": 58.5,
+   "nnNoContextVsBaselinePct": 54.3,
+   "contextVsNoContextPct": 9.1
+  },
+  {
+   "label": "Bus resting at a layover point",
+   "n": 30225,
+   "baselineMae": 7.671,
+   "historicalAvgMae": 3.248,
+   "nnContextVsHistoricalPct": 12.3,
+   "nnNoContextMae": 2.962,
+   "nnContextMae": 2.85,
+   "nnContextVsBaselinePct": 62.8,
+   "nnNoContextVsBaselinePct": 61.4,
+   "contextVsNoContextPct": 3.8
+  },
+  {
+   "label": "Bus held abnormally (extended stop, simulated truth)",
+   "n": 4860,
+   "baselineMae": 9.676,
+   "historicalAvgMae": 5.113,
+   "nnContextVsHistoricalPct": 20,
+   "nnNoContextMae": 4.178,
+   "nnContextMae": 4.091,
+   "nnContextVsBaselinePct": 57.7,
+   "nnNoContextVsBaselinePct": 56.8,
+   "contextVsNoContextPct": 2.1
+  },
+  {
+   "label": "Rider reports present",
+   "n": 53700,
+   "baselineMae": 7.016,
+   "historicalAvgMae": 3.261,
+   "nnContextVsHistoricalPct": 16,
+   "nnNoContextMae": 2.904,
+   "nnContextMae": 2.738,
+   "nnContextVsBaselinePct": 61,
+   "nnNoContextVsBaselinePct": 58.6,
+   "contextVsNoContextPct": 5.7
+  }
+ ],
+ "intervalCoverage10to90": 0.785,
+ "projectTarget": {
+  "description": "Hypothesis: >60% reduction in arrival-prediction error vs the existing tracking experience (with real data, contextual inputs and rider reports).",
+  "targetPct": 60
+ }
+}

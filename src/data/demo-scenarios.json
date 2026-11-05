@@ -1,0 +1,61 @@
+{
+ "generatedAt": "2026-11-03T21:51:41.407Z",
+ "rows": [
+  {
+   "scenario": "Fresh synthetic runs (unseen seed)",
+   "n": 44256,
+   "baseline": 6.579,
+   "historical": 2.838,
+   "nnNoContext": 2.562,
+   "nnContext": 2.536
+  },
+  {
+   "scenario": "Demo: default (Tue 8:05 AM, clear)",
+   "n": 21427,
+   "baseline": 4.69,
+   "historical": 1.299,
+   "nnNoContext": 2.569,
+   "nnContext": 1.496
+  },
+  {
+   "scenario": "Demo: + traffic congestion",
+   "n": 20277,
+   "baseline": 7.025,
+   "historical": 5.168,
+   "nnNoContext": 2.659,
+   "nnContext": 2.258
+  },
+  {
+   "scenario": "Demo: + rain",
+   "n": 20717,
+   "baseline": 6.047,
+   "historical": 2.407,
+   "nnNoContext": 1.745,
+   "nnContext": 2.473
+  },
+  {
+   "scenario": "Demo: + JPJ event",
+   "n": 20904,
+   "baseline": 6.44,
+   "historical": 3.261,
+   "nnNoContext": 1.971,
+   "nnContext": 1.699
+  },
+  {
+   "scenario": "Demo: + extended stop (7 min hold)",
+   "n": 21510,
+   "baseline": 4.6,
+   "historical": 1.686,
+   "nnNoContext": 2.831,
+   "nnContext": 1.767
+  },
+  {
+   "scenario": "Demo: congestion + rain + hold",
+   "n": 20037,
+   "baseline": 9.779,
+   "historical": 8.163,
+   "nnNoContext": 4.529,
+   "nnContext": 1.87
+  }
+ ]
+}

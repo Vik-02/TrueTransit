@@ -1,0 +1,224 @@
+import { expectedLayoverDeparture, route } from "@/lib/route";
+import { effectiveCongestion, type ContextState } from "@/lib/context";
+import { REPORT_TTL_SEC, REPORT_WEIGHT, type RiderReport } from "@/lib/reports";
+import type { VehicleObservation } from "./observation";
+import segmentHistory from "./models/segment-history.json";
+import { baselineEtaSec, remainingDistance } from "./baseline";
+
+/**
+ * Feature engineering shared by training, evaluation and in-app inference.
+ * Keeping one implementation guarantees the model sees identical inputs everywhere.
+ */
+
+export const CORE_FEATURES = [
+  "remainingKm",
+  "stopsBetween",
+  "avgSpeed60",
+  "fixSpeed",
+  "routeProgress",
+  "historicalTravelMin",
+  "hourSin",
+  "hourCos",
+  "weekend",
+  "stationaryMin",
+  "extendedExcessMin",
+  "freshnessMin",
+  "atStop",
+  "baselineEtaMin",
+  "layoverWaitMin",
+  "layoversAhead",
+  "layoverWaitAheadMin",
+  "typicalMin",
+] as const;
+
+export const CONTEXT_FEATURES = ["trafficAhead", "precipitation", "eventExposure", "reportsAhead"] as const;
+
+export type FeatureName = (typeof CORE_FEATURES)[number] | (typeof CONTEXT_FEATURES)[number];
+
+export interface FeatureInputs {
+  obs: VehicleObservation;
+  targetStop: number;
+  ctx: ContextState;
+  now: number;
+  weekend: boolean;
+  reports: RiderReport[];
+}
+
+/** Dwell time considered normal before a stationary bus is treated as possibly held (s). */
+export const NORMAL_DWELL_SEC = 75;
+
+export interface SegmentHistory {
+  /**
+   * Mean simulated seconds from arriving at stop i to arriving at stop i+1 (includes normal dwell at i).
+   * At layover stops the driver's rest is excluded (measured from departure); rests are modelled separately.
+   */
+  meanSec: number[];
+  source: string;
+}
+
+export const SEGMENT_HISTORY = segmentHistory as SegmentHistory;
+
+export { remainingDistance };
+
+/** Typical ("historical") travel time from position s to target stop, from the segment history table. */
+export function historicalTravelSec(s: number, targetStop: number, history = SEGMENT_HISTORY): number {
+  const total = remainingDistance(s, targetStop);
+  let pos = s;
+  let left = total;
+  let sec = 0;
+  let guard = 0;
+  while (left > 0.5 && guard++ < route.segments.length + 2) {
+    const seg = route.segmentAt(pos);
+    const intoSeg = route.forwardDistance(seg.startM, pos);
+    const segLeft = Math.max(0.5, seg.lengthM - intoSeg);
+    const take = Math.min(segLeft, left);
+    sec += (take / seg.lengthM) * history.meanSec[seg.index];
+    left -= take;
+    pos = route.wrap(pos + take + 0.01);
+  }
+  return sec;
+}
+
+export interface LayoverOutlook {
+  /** Layover stop the bus is resting at now, if any. */
+  currentStop: number | null;
+  /** Expected departure from the current layover (sim seconds), if resting. */
+  currentDepartT: number | null;
+  /** Remaining expected rest at the current layover (s). */
+  currentWaitSec: number;
+  /** Seconds past the expected departure (bus still not moving), 0 otherwise. */
+  overdueSec: number;
+  /** Layover points the bus will pass before the target, with expected arrival/departure. */
+  ahead: { stop: number; arriveT: number; departT: number }[];
+  aheadWaitSec: number;
+}
+
+/**
+ * Schedule-aware layover expectations, from GPS (stationary time) plus the known layover rule
+ * in route.ts. Used both as neural-network inputs and for the "typical" time.
+ */
+export function layoverOutlook(obs: VehicleObservation, targetStop: number, now: number): LayoverOutlook {
+  let currentStop: number | null = null;
+  let currentDepartT: number | null = null;
+  let currentWaitSec = 0;
+  let overdueSec = 0;
+  if (obs.stationaryStop !== null && obs.stationarySec > 0 && route.isLayover(obs.stationaryStop)) {
+    currentStop = obs.stationaryStop;
+    currentDepartT = expectedLayoverDeparture(now - obs.stationarySec);
+    currentWaitSec = Math.max(0, currentDepartT - now);
+    overdueSec = Math.max(0, now - currentDepartT);
+  }
+  const ahead: LayoverOutlook["ahead"] = [];
+  let extra = currentWaitSec;
+  for (const stop of route.stopsBetween(obs.s, targetStop)) {
+    if (!route.isLayover(stop)) continue;
+    const arriveT = now + extra + historicalTravelSec(obs.s, stop);
+    const departT = expectedLayoverDeparture(arriveT);
+    ahead.push({ stop, arriveT, departT });
+    extra += departT - arriveT;
+  }
+  return { currentStop, currentDepartT, currentWaitSec, overdueSec, ahead, aheadWaitSec: extra - currentWaitSec };
+}
+
+/** Typical travel time including expected layover rests: what "on time" is measured against. */
+export function typicalTravelSec(obs: VehicleObservation, targetStop: number, now: number): number {
+  const lo = layoverOutlook(obs, targetStop, now);
+  return historicalTravelSec(obs.s, targetStop) + lo.currentWaitSec + lo.aheadWaitSec;
+}
+
+/** Distance-weighted mean congestion along the path to the target. */
+export function trafficAhead(s: number, targetStop: number, ctx: ContextState): number {
+  const total = remainingDistance(s, targetStop);
+  let pos = s;
+  let left = total;
+  let acc = 0;
+  let guard = 0;
+  while (left > 0.5 && guard++ < route.segments.length + 2) {
+    const seg = route.segmentAt(pos);
+    const segLeft = Math.max(0.5, seg.lengthM - route.forwardDistance(seg.startM, pos));
+    const take = Math.min(segLeft, left);
+    acc += take * effectiveCongestion(ctx, seg.corridor);
+    left -= take;
+    pos = route.wrap(pos + take + 0.01);
+  }
+  return acc / total;
+}
+
+/** Fraction of the path to target on corridors affected by an arena event, if one is active. */
+function eventExposure(s: number, targetStop: number, ctx: ContextState): number {
+  if (!ctx.event.active) return 0;
+  const total = remainingDistance(s, targetStop);
+  let pos = s;
+  let left = total;
+  let exposed = 0;
+  let guard = 0;
+  while (left > 0.5 && guard++ < route.segments.length + 2) {
+    const seg = route.segmentAt(pos);
+    const segLeft = Math.max(0.5, seg.lengthM - route.forwardDistance(seg.startM, pos));
+    const take = Math.min(segLeft, left);
+    if (seg.corridor !== "grounds") exposed += take;
+    left -= take;
+    pos = route.wrap(pos + take + 0.01);
+  }
+  return exposed / total;
+}
+
+/** Recent rider reports relevant to this vehicle's trip to the target, weighted by category and age. */
+export function reportsAhead(
+  obs: VehicleObservation,
+  targetStop: number,
+  reports: RiderReport[],
+  now: number,
+): { score: number; matched: RiderReport[] } {
+  const covered = new Set(route.stopsBetween(obs.s, targetStop));
+  covered.add(targetStop);
+  if (obs.stationaryStop !== null) covered.add(obs.stationaryStop);
+  const matched: RiderReport[] = [];
+  let score = 0;
+  for (const r of reports) {
+    const age = now - r.simT;
+    if (age < 0 || age > REPORT_TTL_SEC) continue;
+    const relevant = r.vehicleId === obs.vehicleId || (r.stopIndex !== null && covered.has(r.stopIndex));
+    if (!relevant) continue;
+    matched.push(r);
+    score += REPORT_WEIGHT[r.effectiveCategory] * (1 - age / REPORT_TTL_SEC);
+  }
+  return { score: Math.min(3, score), matched };
+}
+
+export function buildFeatures(inp: FeatureInputs, includeContext: boolean): number[] {
+  const { obs, targetStop, ctx, now, weekend } = inp;
+  const remaining = remainingDistance(obs.s, targetStop);
+  const lo = layoverOutlook(obs, targetStop, now);
+  // Time stationary beyond what is normal here: past the expected layover departure, or past normal dwell.
+  const excessSec = lo.currentStop !== null ? lo.overdueSec : Math.max(0, obs.stationarySec - NORMAL_DWELL_SEC);
+  const hour = (now / 3600) % 24;
+  const core = [
+    remaining / 1000,
+    route.stopsBetween(obs.s, targetStop).length,
+    obs.avgSpeed60,
+    obs.fixSpeed,
+    obs.s / route.length,
+    historicalTravelSec(obs.s, targetStop) / 60,
+    Math.sin((2 * Math.PI * hour) / 24),
+    Math.cos((2 * Math.PI * hour) / 24),
+    weekend ? 1 : 0,
+    Math.min(15, obs.stationarySec / 60),
+    Math.min(15, excessSec / 60),
+    Math.min(5, obs.freshnessSec / 60),
+    obs.stationaryStop !== null ? 1 : 0,
+    Math.min(60, baselineEtaSec(obs, targetStop) / 60),
+    lo.currentWaitSec / 60,
+    lo.ahead.length,
+    lo.aheadWaitSec / 60,
+    Math.min(90, (historicalTravelSec(obs.s, targetStop) + lo.currentWaitSec + lo.aheadWaitSec) / 60),
+  ];
+  if (!includeContext) return core;
+  return [
+    ...core,
+    trafficAhead(obs.s, targetStop, ctx),
+    Math.log1p(ctx.weather.precipitationMm),
+    eventExposure(obs.s, targetStop, ctx),
+    reportsAhead(obs, targetStop, inp.reports, now).score,
+  ];
+}

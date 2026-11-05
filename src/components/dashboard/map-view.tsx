@@ -219,7 +219,7 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
         <div className="mb-1.5 text-[10px] font-semibold tracking-wide text-navy uppercase">Gold Line</div>
         <div className="grid grid-cols-[18px_1fr] items-center gap-x-2 gap-y-1">
           <span className="h-1.5 w-4 rounded-full bg-gold-line ring-2 ring-white" />
-          <span>Route (OSM + team fixes)</span>
+          <span>Route (UVA GTFS)</span>
           <span className="mx-auto size-2.5 rounded-full border-2 border-navy bg-white" />
           <span>Stop</span>
           <span className="mx-auto size-3 rounded-full border-2 border-white bg-orange shadow" />

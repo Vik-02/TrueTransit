@@ -54,8 +54,14 @@ export function projectToRoute(lat: number, lon: number, hintS?: number): { s: n
   }
   const best = candidates.reduce((a, c) => (c.offsetM < a.offsetM ? c : a));
   if (hintS === undefined) return { s: route.wrap(best.s), offsetM: best.offsetM };
-  const near = candidates.filter((c) => c.offsetM <= best.offsetM + 25 && route.forwardDistance(hintS, c.s) < 1500);
-  const pick = near.length ? near.reduce((a, c) => (route.forwardDistance(hintS, c.s) < route.forwardDistance(hintS, a.s) ? c : a)) : best;
+  // Plausible positions: up to 1.5 km ahead of the last fix, or a few metres behind (GPS noise).
+  // That rules out the opposite carriageway; among the rest the closest match wins.
+  const plausible = candidates.filter((c) => {
+    const ahead = route.forwardDistance(hintS, c.s);
+    return ahead < 1500 || ahead > route.length - 30;
+  });
+  const nearest = plausible.length ? plausible.reduce((a, c) => (c.offsetM < a.offsetM ? c : a)) : best;
+  const pick = nearest.offsetM <= best.offsetM + 25 ? nearest : best;
   return { s: route.wrap(pick.s), offsetM: pick.offsetM };
 }
 

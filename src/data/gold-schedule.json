@@ -1,0 +1,30 @@
+{
+ "routeId": "TL-67",
+ "windows": [
+  {
+   "serviceId": "TL-49",
+   "days": [
+    1,
+    2,
+    3
+   ],
+   "startDate": "20250826",
+   "endDate": "20261211",
+   "start": 18000,
+   "end": 64500
+  },
+  {
+   "serviceId": "TL-50",
+   "days": [
+    4,
+    5
+   ],
+   "startDate": "20250827",
+   "endDate": "20261211",
+   "start": 18000,
+   "end": 64500
+  }
+ ],
+ "source": "UVA static GTFS feed via TransLoc (https://uva.transloc.com/Secure/Admin/Reports/GTFSDownload.aspx); calendar.txt + frequencies.txt. Exceptions in calendar_dates.txt are not applied.",
+ "retrievedAt": "2026-11-05T06:28:29.315Z"
+}

@@ -26,6 +26,7 @@ No API keys are needed. Optional keys are described in [Environment variables](#
 | `npm run train:quick` | Small smoke-test training run (~5 s). **Overwrites the shipped weights with weaker ones**, so re-run `npm run train` afterwards |
 | `npm run evaluate` | Score the *saved* weights on unseen synthetic runs and on each demo scenario → `src/data/demo-scenarios.json` |
 | `npm run evaluate:heldout` | Score the ETA engine on freshly simulated runs (unseen seeds) |
+| `npm run import:gtfs` | Download UVA's static GTFS feed and refresh the Gold Line shape, stops and service hours (then `npm run train`) |
 | `npm run coverage` | Tests plus a v8 coverage report for the Alpha modules (`coverage/`) |
 | `npm run lint` | ESLint |
 
@@ -53,15 +54,14 @@ No API keys are needed. Optional keys are described in [Environment variables](#
 
 | Item | Status | Source |
 |---|---|---|
-| **Stop names and order (28 stops, incl. detour)** | **Verified (official)** | Public UTS live tracker, [uva.transloc.com/routes/67/stops](https://uva.transloc.com/routes/67/stops) (route 67 = Gold Line), read 2026-11-03 |
-| Gold Line exists; streets and destinations served | **Verified (official)** | UVA Parking & Transportation [transit routes page](https://parking.virginia.edu/transitroutes) and the 2025 *UTS Bus Book* PDF (parking.virginia.edu) |
-| Service frequency (weekday 10 min peak, etc.) | **Verified (official)** | 2025 UTS Bus Book |
-| Route geometry (10.1 km loop) | **Derived** | Routed stop-to-stop over the OpenStreetMap road network, respecting one-way streets. Loop behind McDonald's at Barracks Road Shopping Center per team field knowledge |
-| 23 stop coordinates | **Community data** | OSM UTS stop nodes, all within 14 m of the road. Some are renamed in the current UTS list (Rothery Rd → Emmet/Ivy Garage, Ridley Hall → Contemplative Commons, JPJ West Lot → JPJ West Entrance) |
-| 5 stop coordinates | **Approximate** | Barracks Road Shopping Center, Jeffersonian Apts, Law School, North Grounds Rec (SB), Faulkner Apts (SB): not in OSM; placed by hand and flagged `approximate: true` |
+| **Stop names and order (28 stops, incl. detour)** | **Verified (official)** | Public UTS live tracker, [uva.transloc.com/routes/67/stops](https://uva.transloc.com/routes/67/stops) (route 67 = Gold Line), read 2026-11-03; matches the GTFS feed below |
+| **Route shape (10.01 km loop)** | **Official** | UVA's static GTFS feed (route `TL-67`, shape `TL-67`), published via TransLoc and listed on [Transitland](https://www.transit.land/feeds/f-university~of~virginia). Imported with `npm run import:gtfs` |
+| **All 28 stop coordinates** | **Official** | Same GTFS feed (`stops.txt`); every stop lies within 25 m of the shape. Replaced the earlier OpenStreetMap / hand-placed positions (largest corrections: JPJ West Entrance 156 m, Barracks Road Shopping Center 103 m) |
+| **Scheduled service days and hours** | **Official schedule** | GTFS `calendar.txt` + `frequencies.txt` → `src/data/gold-schedule.json`: Mon–Fri 5:00 AM–5:55 PM through 2026-12-11. Outside those hours the app says there is no scheduled service and that the buses shown are a simulated demo. Holiday exceptions (`calendar_dates.txt`) are not applied; the feed's headway figures are not used because they don't look reliable |
+| Gold Line exists; streets and destinations served | **Verified (official)** | UVA Parking & Transportation [transit routes page](https://parking.virginia.edu/transitroutes) and the 2025 *UTS Bus Book* PDF |
 | Driver breaks | **Team observation** | Breaks at the Shopping Center (McDonald's) stop and Runk Dining Hall, leaving 5–10 min later, usually on :00/:15/:30/:45. Not a published UTS schedule |
 
-Live bus positions are **not** pulled from TransLoc. Its data feed is a private API, and using it needs UTS/TransLoc permission. The app only embeds the public tracker page. The data is in `src/data/gold-line.json`, with provenance in its `meta` block.
+The GTFS feed is a **schedule only**: it has no live vehicle positions, and Transitland lists no GTFS-Realtime feed for UVA. Live bus positions are **not** pulled from TransLoc; the app only embeds the public tracker page.
 
 ---
 
@@ -89,18 +89,18 @@ All of it lives in `src/ai/eta/`:
 
 | Model | MAE |
 |---|---|
-| Speed–distance baseline (ignores driver breaks) | 7.09 |
-| Historical average + expected breaks (schedule-like, fleet-aware) | 3.06 |
-| Neural net, no context | 2.69 |
-| Neural net + context (shown in app) | **2.48** |
+| Speed–distance baseline (ignores driver breaks) | 7.05 |
+| Historical average + expected breaks (schedule-like, fleet-aware) | 3.07 |
+| Neural net, no context | 2.74 |
+| Neural net + context (shown in app) | **2.56** |
 
-- 65% lower error than the speed–distance baseline. Much of that comes from the baseline not knowing about driver breaks.
-- 19% lower than the schedule-aware historical average, which is the fairer comparison.
-- Contextual features cut error by 8% overall vs. the no-context network, and by 12–15% under heavy traffic, rain and arena events.
-- The calibrated 10–90% range covered 81% of test arrivals.
-- **Alpha target (MAE ≤ 2.0 min): not met overall.** It is met on most demo scenarios (default 1.18, rain 1.72, arena event 1.70, extended stop 1.48; see the Analytics page) but not under heavy congestion (2.51). Long horizons (20+ min, MAE 3.4) dominate the error: when no quarter-hour mark fits, break length is random, and that can't be predicted from GPS.
+- 64% lower error than the speed–distance baseline. Much of that comes from the baseline not knowing about driver breaks.
+- 17% lower than the schedule-aware historical average, which is the fairer comparison.
+- Contextual features cut error by 7% overall vs. the no-context network, and by 9–19% under heavy traffic, rain and arena events.
+- The calibrated 10–90% range covered 79% of test arrivals.
+- **Alpha target (MAE ≤ 2.0 min): not met overall.** It is met on 4 of 6 demo scenarios (default 1.60, congestion 1.69, arena event 1.65, extended stop 1.53; see the Analytics page) but not in rain (2.02) or with congestion + rain + a hold combined (2.51). Long horizons (20+ min, MAE 3.5) dominate the error: when no quarter-hour mark fits, break length is random, and that can't be predicted from GPS.
 
-`npm run evaluate:heldout` scores the engine on freshly simulated runs with unseen seeds (2.24 min on 48 runs).
+`npm run evaluate:heldout` scores the engine on freshly simulated runs with unseen seeds (2.35 min on 48 runs).
 
 These numbers come from the simulator's assumptions; change those and the numbers change. They do **not** support or refute the 60% real-world hypothesis.
 
@@ -167,12 +167,13 @@ src/
   ai/detection.ts         extended-stop / driver-break detection
   components/dashboard/   map, arrivals, conditions, alerts, demo controls, report dialog
   components/analytics/   analytics page and charts
-  data/                   gold-line.json (route), evaluation.json, demo-scenarios.json
+  data/                   gold-line.json (route), gold-schedule.json (service hours), evaluation.json, demo-scenarios.json
   lib/route.ts            route geometry, stops, segments
+  lib/gtfs.ts             UVA static GTFS parsing (route shape, stops, service hours)
   lib/context.ts          traffic / weather / event context + simulated patterns
   lib/sim/                deterministic engine, browser controller, React store
   lib/reports.ts          rider reports + local categorisation
-scripts/                  train.ts, evaluate.ts
+scripts/                  train.ts, evaluate.ts, heldout.ts, import-gtfs.ts
 tests/                    Vitest unit, integration and component tests (React Testing Library)
 ```
 
@@ -181,6 +182,6 @@ tests/                    Vitest unit, integration and component tests (React Te
 - No live vehicle data. Everything about shuttle movement is simulated.
 - The ETA model is trained only on synthetic data from this simulator. Its accuracy on real UTS buses is unknown, and it would need retraining on real GPS and arrival history.
 - Gold Line only. Other routes appear in the selector but are disabled.
-- Route and stops come from OpenStreetMap community data and may lag UTS detours.
+- Route, stops and service hours come from UVA's static GTFS schedule; re-run `npm run import:gtfs` when UTS changes the route. The schedule has no live positions.
 - Rider reports live in one browser; there is no shared backend or moderation.
 - Campus events are a demo toggle, not a real event feed.

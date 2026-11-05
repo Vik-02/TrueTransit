@@ -24,7 +24,7 @@ import { horizonBucketsMin } from "../src/ai/eta/calibration";
 
 const args = process.argv.slice(2);
 const quick = args.includes("--quick");
-const RUNS = quick ? 30 : Number(args[args.indexOf("--runs") + 1]) || 320;
+const RUNS = quick ? 30 : Number(args[args.indexOf("--runs") + 1]) || 400;
 const BASE_SEED = 1743;
 const root = path.resolve(__dirname, "..");
 const t0 = Date.now();

@@ -6,6 +6,17 @@ import { EtaEngine, type CorrectedEta } from "@/ai/etaEngine";
 import { makeReport, type ReportCategory, type RiderReport } from "../reports";
 import { DEFAULT_SIM_CONFIG, SimEngine, isWeekend, type ArrivalEvent, type SimConfig } from "./engine";
 import { serviceClock } from "@/ai/etaEngine";
+import { addDays, serviceStatus, type GoldSchedule, type ServiceStatus } from "@/lib/gtfs";
+import goldSchedule from "@/data/gold-schedule.json";
+
+/** Scheduled Gold Line service (UVA static GTFS feed, imported by scripts/import-gtfs.ts). */
+export const GOLD_SCHEDULE = goldSchedule as GoldSchedule;
+
+const ymdFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+/** Calendar date (YYYYMMDD) in Charlottesville for an epoch time. */
+export function serviceDate(epochMs: number): string {
+  return ymdFormat.format(new Date(epochMs)).replaceAll("-", "");
+}
 
 /**
  * Browser-side controller: owns the deterministic simulation, context inputs,
@@ -74,6 +85,8 @@ export interface HistoryPoint {
 export interface Snapshot {
   t: number;
   dayOfWeek: number;
+  /** Scheduled Gold Line service at the simulated time (from the GTFS schedule). */
+  service: ServiceStatus;
   running: boolean;
   speed: number;
   useNeuralNet: boolean;
@@ -152,6 +165,7 @@ export class SimController {
   private version = 0;
 
   private startDay = DEFAULT_SIM_CONFIG.dayOfWeek;
+  private startYmd = "";
 
   /** `clock` returns the current epoch ms; the simulation starts (and resets) at that moment. */
   constructor(private readonly clock: () => number = Date.now) {
@@ -202,6 +216,7 @@ export class SimController {
     this.running = true;
     const start = liveStartConfig(this.clock());
     this.startDay = start.dayOfWeek;
+    this.startYmd = serviceDate(this.clock());
     this.engine = new SimEngine({ ...DEFAULT_SIM_CONFIG, ...start }, this.context(start.startTime - DEFAULT_SIM_CONFIG.warmupSec));
     this.engine.arrivalLimit = 500;
     this.engine.onArrival = (e) => this.resolveArrival(e);
@@ -450,6 +465,12 @@ export class SimController {
     }
   }
 
+  /** Scheduled service at simulated time t (t may run past midnight). */
+  private serviceNow(t: number): ServiceStatus {
+    const days = Math.floor(t / 86400);
+    return serviceStatus(GOLD_SCHEDULE, (this.startDay + days) % 7, t - days * 86400, addDays(this.startYmd, days));
+  }
+
   // ------------------------------------------------------------------ store
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -464,6 +485,7 @@ export class SimController {
     this.snapshot = {
       t,
       dayOfWeek: this.engine.config.dayOfWeek,
+      service: this.serviceNow(t),
       running: this.running,
       speed: this.speed,
       useNeuralNet: this.useNeuralNet,

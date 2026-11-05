@@ -24,6 +24,15 @@ describe("simulation start time", () => {
     expect(p.lastFixT).toBeGreaterThan(snap.t - 60);
   });
 
+  it("reports scheduled Gold Line service from the GTFS schedule", () => {
+    // Wednesday 2:05 PM: within weekday service hours.
+    expect(new SimController(() => WED_AFTERNOON).getSnapshot().service).toMatchObject({ inService: true });
+    // Wednesday 11:00 PM EST: no service; next start is Thursday morning.
+    const night = new SimController(() => Date.UTC(2026, 10, 5, 4, 0, 0)).getSnapshot().service;
+    expect(night.inService).toBe(false);
+    expect(night.next).toMatchObject({ dayOfWeek: 4, ymd: "20261105" });
+  });
+
   it("restarts from the current time on reset", () => {
     let now = WED_AFTERNOON;
     const sim = new SimController(() => now);

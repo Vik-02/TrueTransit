@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { route } from "@/lib/route";
 import { useSim } from "@/lib/sim/store";
 import type { Snapshot } from "@/lib/sim/controller";
+import { DAY_NAMES } from "@/lib/sim/engine";
+import { formatClock } from "@/lib/format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SectionTitle } from "@/components/bits";
 import { StopDetailsView, StopList } from "@/components/StopDetailsView";
@@ -94,6 +96,8 @@ export function Dashboard() {
             </p>
           </div>
 
+          {sim && <ServiceNotice sim={sim} />}
+
           <section>
             <SectionTitle>Arriving</SectionTitle>
             {sim ? <Arrivals sim={sim} stopIndex={selectedStop} /> : <PanelSkeleton />}
@@ -129,7 +133,7 @@ export function Dashboard() {
           )}
 
           <p className="pb-2 text-[11px] leading-relaxed text-muted-foreground">
-            Route and stops from OpenStreetMap (UTS Gold Line relation), cross-checked with the UVA P&amp;T 2025 Bus Book.
+            Route shape, stops and service hours from UVA&apos;s published GTFS schedule (via TransLoc).
             Shuttle movement is a deterministic simulation, not live UTS GPS.{" "}
             {sim?.vehicleFeed?.configured
               ? `TransLoc feed connected (${sim.vehicleFeed.status ?? "unknown"}, ${sim.vehicleFeed.vehicleCount ?? 0} buses); not yet used for the map.`
@@ -137,6 +141,30 @@ export function Dashboard() {
           </p>
         </div>
       </aside>
+    </div>
+  );
+}
+
+/** Scheduled Gold Line service at the simulated time, from the UVA GTFS schedule. */
+function ServiceNotice({ sim }: { sim: Snapshot }) {
+  const { service } = sim;
+  if (service.inService && service.current) {
+    return (
+      <p className="-mt-3 text-xs text-muted-foreground">
+        Scheduled service until {formatClock(service.current.end)} today (UVA GTFS schedule).
+      </p>
+    );
+  }
+  const next = service.next;
+  return (
+    <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[13px] text-amber-900">
+      <p className="font-semibold">No scheduled Gold Line service right now</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-amber-900/80">
+        {next
+          ? `Next scheduled service: ${DAY_NAMES[next.dayOfWeek]} ${formatClock(next.start)}. `
+          : "No service found in the published schedule for the coming week. "}
+        The buses below are a simulated demo. Source: UVA GTFS schedule.
+      </p>
     </div>
   );
 }

@@ -1,0 +1,56 @@
+{
+  "rate_limit": 1,
+  "expires_in": 5,
+  "api_latest_version": "1.2",
+  "generated_on": "2026-11-04T14:05:10-05:00",
+  "api_version": "1.2",
+  "data": {
+    "347": [
+      {
+        "vehicle_id": "4011001",
+        "call_name": "2101",
+        "route_id": "4013970",
+        "segment_id": "4157832",
+        "heading": 180,
+        "speed": 28.4,
+        "tracking_status": "up",
+        "passenger_load": 0.35,
+        "last_updated_on": "2026-11-04T14:05:08-05:00",
+        "location": { "lat": 38.03862, "lng": -78.51063 }
+      },
+      {
+        "vehicle_id": "4011002",
+        "call_name": "2102",
+        "route_id": "4013970",
+        "segment_id": "4157840",
+        "heading": 0,
+        "speed": 0,
+        "tracking_status": "up",
+        "passenger_load": null,
+        "last_updated_on": "2026-11-04T14:05:03-05:00",
+        "location": { "lat": 38.04821, "lng": -78.50912 }
+      },
+      {
+        "vehicle_id": "4011050",
+        "call_name": "2150",
+        "route_id": "4013966",
+        "segment_id": "4157001",
+        "heading": 90,
+        "speed": 31,
+        "tracking_status": "up",
+        "passenger_load": 0.1,
+        "last_updated_on": "2026-11-04T14:05:09-05:00",
+        "location": { "lat": 38.0331, "lng": -78.5049 }
+      },
+      {
+        "vehicle_id": "4011003",
+        "call_name": "2103",
+        "route_id": "4013970",
+        "heading": 270,
+        "speed": 12,
+        "last_updated_on": "2026-11-04T14:05:07-05:00",
+        "location": { "lat": "not-a-number", "lng": -78.5 }
+      }
+    ]
+  }
+}

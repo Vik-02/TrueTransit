@@ -115,19 +115,28 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
     });
 
     const markers = busMarkers.current;
-    getController()
-      .renderPositions()
-      .forEach((p, i) => {
-        const marker = L.marker([p.lat, p.lon], { icon: busIcon(i + 1), zIndexOffset: 1000, keyboard: false })
-          .bindTooltip("", { className: "tt-tooltip", direction: "top", offset: [0, -18] })
-          .addTo(map);
-        markers.set(p.id, marker);
-      });
 
-    // Animate markers every frame from interpolated simulation positions.
+    // Animate markers every frame. The set of buses can change (live feed vs. simulation),
+    // so markers are added and removed to match the controller's current positions.
     let raf = 0;
+    let lastIds = "";
     const frame = () => {
-      for (const p of getController().renderPositions()) {
+      const positions = getController().renderPositions();
+      const ids = positions.map((p) => p.id).join("|");
+      if (ids !== lastIds) {
+        lastIds = ids;
+        for (const [id, m] of markers) {
+          m.remove();
+          markers.delete(id);
+        }
+        positions.forEach((p, i) => {
+          const marker = L.marker([p.lat, p.lon], { icon: busIcon(i + 1), zIndexOffset: 1000, keyboard: false })
+            .bindTooltip("", { className: "tt-tooltip", direction: "top", offset: [0, -18] })
+            .addTo(map);
+          markers.set(p.id, marker);
+        });
+      }
+      for (const p of positions) {
         const m = markers.get(p.id);
         if (!m) continue;
         m.setLatLng([p.lat, p.lon]);
@@ -227,7 +236,7 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
           <span className="mx-auto size-3 rounded-full border-2 border-white bg-navy shadow" />
           <span>Driver break point</span>
           <span className="mx-auto flex size-4 items-center justify-center rounded-full bg-navy text-[8px] font-semibold text-white">1</span>
-          <span>Shuttle (simulated)</span>
+          <span>{sim.mode === "live" ? "Shuttle (live)" : "Shuttle (simulated)"}</span>
           <span className="mx-auto size-2.5 rounded-full bg-amber-500" />
           <span>Possible extended stop</span>
         </div>

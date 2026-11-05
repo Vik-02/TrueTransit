@@ -44,7 +44,7 @@ export function Dashboard() {
         {mapMode === "live" && <LiveTracker />}
         <div role="radiogroup" aria-label="Map source" className="absolute top-3 left-3 z-[700] inline-flex h-9 rounded-xl border bg-white/95 p-1 shadow-sm backdrop-blur">
           {([
-            ["sim", "TrueTransit (simulated)"],
+            ["sim", sim?.mode === "live" ? "TrueTransit (live)" : "TrueTransit (simulated)"],
             ["live", "Official live (TransLoc)"],
           ] as const).map(([v, label]) => (
             <button
@@ -134,10 +134,11 @@ export function Dashboard() {
 
           <p className="pb-2 text-[11px] leading-relaxed text-muted-foreground">
             Route shape, stops and service hours from UVA&apos;s published GTFS schedule (via TransLoc).
-            Shuttle movement is a deterministic simulation, not live UTS GPS.{" "}
-            {sim?.vehicleFeed?.configured
-              ? `TransLoc feed connected (${sim.vehicleFeed.status ?? "unknown"}, ${sim.vehicleFeed.vehicleCount ?? 0} buses); not yet used for the map.`
-              : "TransLoc vehicle feed not configured."}
+            {sim?.mode === "live"
+              ? `Live: ${sim.vehicles.length} Gold Line ${sim.vehicles.length === 1 ? "bus" : "buses"} from the unofficial RideSystems feed behind UVA's public tracker; ETAs from the TrueTransit model.`
+              : sim?.vehicleFeed?.configured
+                ? `No Gold Line bus is reporting on the live feed (${sim.vehicleFeed.status ?? "unknown"}), so shuttle movement is simulated.`
+                : "Shuttle movement is a deterministic simulation; no live vehicle feed is configured."}
           </p>
         </div>
       </aside>
@@ -148,6 +149,7 @@ export function Dashboard() {
 /** Scheduled Gold Line service at the simulated time, from the UVA GTFS schedule. */
 function ServiceNotice({ sim }: { sim: Snapshot }) {
   const { service } = sim;
+  if (sim.mode === "live") return null;
   if (service.inService && service.current) {
     return (
       <p className="-mt-3 text-xs text-muted-foreground">
@@ -178,10 +180,10 @@ function Arrivals({ sim, stopIndex }: { sim: Snapshot; stopIndex: number }) {
       stopIndex={stopIndex}
       etas={sim.predictionsByStop[stopIndex] ?? []}
       asOf={sim.t}
-      clockRate={sim.running ? sim.speed : 0}
+      clockRate={sim.mode === "live" ? 1 : sim.running ? sim.speed : 0}
       vehicleLabels={labels}
       extendedVehicleIds={extended}
-      dataSource="simulated"
+      dataSource={sim.mode}
     />
   );
 }

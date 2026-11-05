@@ -6,6 +6,7 @@ import { EtaEngine, type CorrectedEta } from "@/ai/etaEngine";
 import { makeReport, type ReportCategory, type RiderReport } from "../reports";
 import { DEFAULT_SIM_CONFIG, SimEngine, isWeekend, type ArrivalEvent, type SimConfig } from "./engine";
 import { serviceClock } from "@/ai/etaEngine";
+import type { TelemetryFix } from "@/services/translocPoller";
 import { addDays, serviceStatus, type GoldSchedule, type ServiceStatus } from "@/lib/gtfs";
 import goldSchedule from "@/data/gold-schedule.json";
 
@@ -87,6 +88,8 @@ export interface Snapshot {
   dayOfWeek: number;
   /** Scheduled Gold Line service at the simulated time (from the GTFS schedule). */
   service: ServiceStatus;
+  /** "live": buses and ETAs come from the vehicle feed; "simulated": from the simulation. */
+  mode: "live" | "simulated";
   running: boolean;
   speed: number;
   useNeuralNet: boolean;
@@ -117,6 +120,19 @@ interface LoggedPrediction {
   noCtx: number | null;
   baseline: number;
 }
+
+/** /api/vehicles response. */
+export interface VehicleFeedBody {
+  configured: boolean;
+  status?: "live" | "cached" | "unavailable";
+  stale?: boolean;
+  error?: string | null;
+  vehicles?: TelemetryFix[];
+}
+
+/** Live buses whose last report is older than this are ignored (s). */
+const LIVE_MAX_AGE_SEC = 180;
+const LIVE_POLL_MS = 5000;
 
 const STEP = 0.5;
 const DEMO_CONGESTION_BOOST = 0.55;
@@ -165,6 +181,13 @@ export class SimController {
   private version = 0;
 
   private startDay = DEFAULT_SIM_CONFIG.dayOfWeek;
+  /** Live mode: real Gold Line buses from the vehicle feed, through their own engine and detector. */
+  mode: "live" | "simulated" = "simulated";
+  private liveEta = new EtaEngine();
+  private liveDetector = new ExtendedStopDetector();
+  private liveObs: VehicleObservation[] = [];
+  private liveLabels = new Map<string, string>();
+  private liveTimer: ReturnType<typeof setInterval> | null = null;
   private startYmd = "";
 
   /** `clock` returns the current epoch ms; the simulation starts (and resets) at that moment. */
@@ -203,6 +226,8 @@ export class SimController {
 
   stop() {
     cancelAnimationFrame(this.raf);
+    if (this.liveTimer) clearInterval(this.liveTimer);
+    this.liveTimer = null;
     this.started = false;
   }
 
@@ -248,14 +273,46 @@ export class SimController {
     } catch (e) {
       this.googleTraffic = { available: false, configured: false, error: String(e) };
     }
+    const configured = await this.pollLive();
+    if (configured && this.started && !this.liveTimer) this.liveTimer = setInterval(() => void this.pollLive(), LIVE_POLL_MS);
+    this.publish();
+  }
+
+  /** Fetch /api/vehicles once; returns whether a vehicle feed is configured. */
+  private async pollLive(): Promise<boolean> {
     try {
       const res = await fetch("/api/vehicles");
-      const body = (await res.json()) as VehicleFeedStatus & { vehicles?: unknown[] };
-      this.vehicleFeed = { configured: body.configured, status: body.status, vehicleCount: body.vehicles?.length, error: body.error };
+      const body = (await res.json()) as VehicleFeedBody;
+      this.ingestLive(body);
+      return body.configured;
     } catch (e) {
-      this.vehicleFeed = { configured: false, error: String(e) };
+      this.ingestLive({ configured: false, error: String(e) });
+      return false;
     }
-    this.publish();
+  }
+
+  /** Service-clock seconds of the real current time (live mode's clock). */
+  private liveNow(): number {
+    return serviceClock(this.clock()).secondsOfDay;
+  }
+
+  /**
+   * Take a vehicle-feed response. Usable Gold Line fixes switch the app to live mode;
+   * an empty, stale, failed or unconfigured feed (or only old reports) falls back to the simulation.
+   */
+  ingestLive(body: VehicleFeedBody) {
+    const vehicles = body.vehicles ?? [];
+    this.vehicleFeed = { configured: body.configured, status: body.status, vehicleCount: vehicles.length, error: body.error ?? null };
+    if (body.configured && body.status === "live" && !body.stale) {
+      this.liveEta.ingestTelemetry(vehicles);
+      for (const v of vehicles) this.liveLabels.set(v.vehicleId, `Bus ${v.callName}`);
+    }
+    const now = this.liveNow();
+    this.liveObs = body.configured ? this.liveEta.observations(now).filter((o) => o.freshnessSec <= LIVE_MAX_AGE_SEC) : [];
+    const mode = this.liveObs.length > 0 ? "live" : "simulated";
+    if (mode !== this.mode) this.liveDetector.reset();
+    this.mode = mode;
+    this.refresh();
   }
 
   context(t = this.engine?.t ?? DEFAULT_SIM_CONFIG.startTime): ContextState {
@@ -305,6 +362,7 @@ export class SimController {
   }
 
   private recompute() {
+    if (this.mode === "live") return this.recomputeLive();
     const t = this.engine.t;
     const ctx = this.context();
     this.observations = this.engine.vehicles.map((v) => observe(v.id, v.fixes, t));
@@ -318,7 +376,21 @@ export class SimController {
     );
   }
 
+  private recomputeLive() {
+    const now = this.liveNow();
+    const ctx = this.context(now);
+    this.liveObs = this.liveEta.observations(now).filter((o) => o.freshnessSec <= LIVE_MAX_AGE_SEC);
+    this.liveDetector.update(this.liveObs, now);
+    const day = serviceClock(this.clock()).dayOfWeek;
+    this.liveEta.useNeuralNet = this.useNeuralNet;
+    const opts = { ctx, reports: [], weekend: isWeekend(day), fleet: this.liveObs };
+    this.predictionsByStop = route.stops.map((stop) =>
+      this.liveObs.map((obs) => this.liveEta.predictFor(obs, stop.index, now, opts)).sort((a, b) => a.etaSec - b.etaSec),
+    );
+  }
+
   private logPredictions() {
+    if (this.mode === "live") return; // online accuracy is scored against simulated arrivals only
     const t = this.engine.t;
     for (const preds of this.predictionsByStop) {
       for (const p of preds) {
@@ -374,6 +446,7 @@ export class SimController {
 
   /** Smoothly interpolated vehicle positions for the map (called every animation frame). */
   renderPositions(): { id: string; lat: number; lon: number; heading: number }[] {
+    if (this.mode === "live") return this.liveObs.map((o) => ({ id: o.vehicleId, ...route.pointAt(o.s) }));
     const alpha = Math.min(1, this.accumulator / STEP);
     return this.engine.vehicles.map((v) => {
       const prev = this.prevS.get(v.id) ?? v.s;
@@ -471,6 +544,25 @@ export class SimController {
     return serviceStatus(GOLD_SCHEDULE, (this.startDay + days) % 7, t - days * 86400, addDays(this.startYmd, days));
   }
 
+  private liveVehicleViews(): VehicleView[] {
+    return this.liveObs.map((o) => {
+      const p = route.pointAt(o.s);
+      const parked = o.stationarySec > 0;
+      return {
+        id: o.vehicleId,
+        label: this.liveLabels.get(o.vehicleId) ?? o.vehicleId,
+        lat: p.lat,
+        lon: p.lon,
+        heading: p.heading,
+        speedMps: o.fixSpeed,
+        mode: parked ? "dwelling" : "moving",
+        nextStop: route.nextStopIndex(o.s),
+        atStop: parked ? o.stationaryStop : null,
+        obs: o,
+      };
+    });
+  }
+
   // ------------------------------------------------------------------ store
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -480,12 +572,16 @@ export class SimController {
   getSnapshot = () => this.snapshot;
 
   private publish() {
-    const t = this.engine.t;
+    const live = this.mode === "live";
+    const t = live ? this.liveNow() : this.engine.t;
+    const clock = serviceClock(this.clock());
+    const detector = live ? this.liveDetector : this.detector;
     this.version++;
     this.snapshot = {
       t,
-      dayOfWeek: this.engine.config.dayOfWeek,
-      service: this.serviceNow(t),
+      dayOfWeek: live ? clock.dayOfWeek : this.engine.config.dayOfWeek,
+      service: live ? serviceStatus(GOLD_SCHEDULE, clock.dayOfWeek, clock.secondsOfDay, serviceDate(this.clock())) : this.serviceNow(t),
+      mode: this.mode,
       running: this.running,
       speed: this.speed,
       useNeuralNet: this.useNeuralNet,
@@ -497,7 +593,7 @@ export class SimController {
       liveWeather: this.liveWeather,
       googleTraffic: this.googleTraffic,
       vehicleFeed: this.vehicleFeed,
-      vehicles: this.engine.vehicles.map((v, i) => {
+      vehicles: live ? this.liveVehicleViews() : this.engine.vehicles.map((v, i) => {
         const p = route.pointAt(v.s);
         return {
           id: v.id,
@@ -513,8 +609,8 @@ export class SimController {
         };
       }),
       predictionsByStop: this.predictionsByStop,
-      activeStationary: this.detector.active(),
-      extendedLog: [...this.detector.log],
+      activeStationary: detector.active(),
+      extendedLog: [...detector.log],
       reports: this.reports,
       sessionId: this.sessionId,
       onlineErrors: this.onlineErrors,

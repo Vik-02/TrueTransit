@@ -1,0 +1,7 @@
+[
+  {"GroundSpeed":14.00098423911,"Heading":273,"IsDelayed":false,"IsOnRoute":true,"Latitude":38.03375,"Longitude":-78.50848,"Name":"12132","RouteID":59,"Seconds":13,"TimeStamp":"\/Date(1793886146000-0700)\/","VehicleID":2},
+  {"GroundSpeed":0,"Heading":90,"IsDelayed":false,"IsOnRoute":true,"Latitude":38.048796,"Longitude":-78.505219,"Name":"12140","RouteID":67,"Seconds":4,"TimeStamp":"\/Date(1793886150000-0700)\/","VehicleID":7},
+  {"GroundSpeed":22.5,"Heading":180,"IsDelayed":true,"IsOnRoute":true,"Latitude":38.038327,"Longitude":-78.507066,"Name":"12141","RouteID":67,"Seconds":2,"TimeStamp":"\/Date(1793886152000-0700)\/","VehicleID":8},
+  {"GroundSpeed":5,"Heading":0,"IsDelayed":false,"IsOnRoute":false,"Latitude":38.0301,"Longitude":-78.5201,"Name":"12142","RouteID":67,"Seconds":30,"TimeStamp":"\/Date(1793886120000-0700)\/","VehicleID":9},
+  {"GroundSpeed":5,"Heading":0,"IsOnRoute":true,"Latitude":null,"Longitude":-78.5,"Name":"12143","RouteID":67,"TimeStamp":"\/Date(1793886120000-0700)\/","VehicleID":10}
+]

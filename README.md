@@ -17,6 +17,15 @@ npm run dev          # http://localhost:3000
 
 No API keys are needed. Optional keys are described in [Environment variables](#environment-variables).
 
+**Live buses (optional).** To show real Gold Line buses, create `.env.local` with:
+
+```bash
+TRANSLOC_VEHICLES_URL=https://uva.transloc.com/Services/JSONPRelay.svc/GetMapVehiclePoints?apiKey=8882812681&isPublicMap=true
+TRANSLOC_ROUTE_IDS=67
+```
+
+This is the **unofficial, undocumented** RideSystems feed behind UVA's public live map (uva.transloc.com). It has no published API or terms for third-party use, can change or stop without notice, and is used here at one request per 5 s per server. For anything beyond a class demo, ask UVA Parking & Transportation for official access. Route 67 is the Gold Line (it matches GTFS route `TL-67`; route 59 in the same feed is the Night Pilot). Arrival times are always TrueTransit's model, not official UTS predictions.
+
 | Command | What it does |
 |---|---|
 | `npm run dev` | Development server |
@@ -40,7 +49,7 @@ No API keys are needed. Optional keys are described in [Environment variables](#
 - The simulation **starts at the current date and time in Charlottesville** (America/New_York), so the clock, weekday traffic patterns, driver-break quarter-hour marks and every ETA follow from "now". At 1× it keeps pace with real time while the tab is open; *Reset* restarts it from the current time. (The Analytics demo scenarios still use a fixed Tuesday 8:05 AM start so their scores are reproducible.)
 - Four simulated shuttles (TransLoc showed four on the Gold Line on 2026-11-03) move smoothly along the route geometry (never teleporting), with acceleration, braking, stop dwell, **driver breaks** at the Barracks Road Shopping Center (McDonald's) stop and Hereford Dr @ Runk Dining Hall, and occasional GPS dropouts.
 - **Stop details view** (`src/components/StopDetailsView.tsx`): select a stop (dropdown, map, or the *All stops · next bus* list) to see each shuttle's AI-corrected ETA as a live countdown, with status badges (**Driver Break Active**, **Delayed +Nm**, On time, Boarding), clock time, 10–90% range, confidence, stops away, GPS age, and notes (break point and expected departure, traffic, rider reports). Expand a card to see the neural-net, no-context-net, baseline, historical estimates and the break time included.
-- **TransLoc poller** (`src/services/translocPoller.ts`, `/api/vehicles`): polls a TransLoc vehicles feed every 5 s with caching, timeouts and backoff once `TRANSLOC_VEHICLES_URL` is set (see `.env.example`). Not configured by default, because the feed needs UTS/TransLoc access; the map keeps its simulated shuttles.
+- **Live mode** (`src/services/translocPoller.ts`, `/api/vehicles`): when `TRANSLOC_VEHICLES_URL` is set, the server polls the vehicle feed every 5 s (cached, with timeouts and backoff) and the app switches to **real Gold Line buses**: the map, countdowns and badges come from their GPS positions through the same ETA engine, and the header shows *Live data*. If no Gold Line bus has reported in the last 3 minutes (or the feed fails), it falls back to the simulation and says so. Off by default.
 - **Conditions**: corridor traffic, weather, campus events, rider reports. Each value is tagged with its source (Simulated / Demo control / Open-Meteo / Google Routes / Rider reports).
 - **Unusual stops**: possible extended stops detected from GPS movement history, always marked *Inferred*.
 - **Report an issue**: anonymous rider reports (no personal info collected).
@@ -61,7 +70,7 @@ No API keys are needed. Optional keys are described in [Environment variables](#
 | Gold Line exists; streets and destinations served | **Verified (official)** | UVA Parking & Transportation [transit routes page](https://parking.virginia.edu/transitroutes) and the 2025 *UTS Bus Book* PDF |
 | Driver breaks | **Team observation** | Breaks at the Shopping Center (McDonald's) stop and Runk Dining Hall, leaving 5–10 min later, usually on :00/:15/:30/:45. Not a published UTS schedule |
 
-The GTFS feed is a **schedule only**: it has no live vehicle positions, and Transitland lists no GTFS-Realtime feed for UVA. Live bus positions are **not** pulled from TransLoc; the app only embeds the public tracker page.
+The GTFS feed is a **schedule only**: it has no live vehicle positions, and Transitland lists no GTFS-Realtime feed for UVA. Live bus positions can come from the RideSystems feed behind UVA's public tracker (opt-in; see *Live buses* above). It is unofficial.
 
 ---
 
@@ -179,7 +188,7 @@ tests/                    Vitest unit, integration and component tests (React Te
 
 ## Known limitations
 
-- No live vehicle data. Everything about shuttle movement is simulated.
+- Live buses rely on an unofficial, undocumented feed (opt-in). Without it, or outside service, shuttle movement is simulated. In live mode the demo controls (traffic, weather, event) still feed the model's context inputs, but holds and speed only affect the simulation.
 - The ETA model is trained only on synthetic data from this simulator. Its accuracy on real UTS buses is unknown, and it would need retraining on real GPS and arrival history.
 - Gold Line only. Other routes appear in the selector but are disabled.
 - Route, stops and service hours come from UVA's static GTFS schedule; re-run `npm run import:gtfs` when UTS changes the route. The schedule has no live positions.

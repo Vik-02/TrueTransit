@@ -100,22 +100,29 @@ export function AppHeader() {
             render={
               <button
                 type="button"
-                className="flex h-7 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 text-xs font-medium text-amber-800 focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none"
+                className={
+                  sim?.mode === "live"
+                    ? "flex h-7 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-800 focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none"
+                    : "flex h-7 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 text-xs font-medium text-amber-800 focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none"
+                }
               />
             }
           >
-            <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
-            Demo data
+            <span className={sim?.mode === "live" ? "size-1.5 rounded-full bg-emerald-500" : "size-1.5 rounded-full bg-amber-500"} aria-hidden />
+            {sim?.mode === "live" ? "Live data" : "Demo data"}
           </TooltipTrigger>
           <TooltipContent side="bottom" className="max-w-64 text-left leading-snug">
-            Shuttle positions and arrivals are simulated. No live UTS vehicle feed is connected, so nothing on this
-            page is labelled live.
+            {sim?.mode === "live"
+              ? "Bus positions come from the unofficial RideSystems feed behind UVA's public tracker. Arrival times are TrueTransit's model, trained on simulated trips, not official UTS predictions."
+              : "Shuttle positions and arrivals are simulated: no Gold Line bus is reporting on a configured live feed."}
           </TooltipContent>
         </Tooltip>
         <div className="hidden items-baseline gap-1.5 tabular-nums sm:flex" aria-live="off">
           {sim ? (
             <>
-              <span className="text-[11px] font-medium text-muted-foreground uppercase">Sim · {shortDay(sim.dayOfWeek)}</span>
+              <span className="text-[11px] font-medium text-muted-foreground uppercase">
+                {sim.mode === "live" ? "Live" : "Sim"} · {shortDay(sim.dayOfWeek)}
+              </span>
               <span className="text-sm font-semibold text-navy">{formatClock(sim.t)}</span>
             </>
           ) : (

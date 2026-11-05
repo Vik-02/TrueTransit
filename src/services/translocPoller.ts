@@ -102,6 +102,52 @@ export function parseTranslocVehicles(body: unknown, opts: { routeIds?: string[]
   return routes?.length ? fixes.filter((f) => f.routeId !== null && routes.includes(f.routeId)) : fixes;
 }
 
+const MPH_TO_MPS = 0.44704;
+
+/** "/Date(1793886146000-0700)/" -> 1793886146000 (the number is already UTC epoch ms). */
+function parseMsDate(x: unknown): number {
+  const m = typeof x === "string" ? /\/Date\((-?\d+)(?:[+-]\d{4})?\)\//.exec(x) : null;
+  return m ? Number(m[1]) : NaN;
+}
+
+/**
+ * Parse RideSystems `GetMapVehiclePoints` output: the feed behind UVA's public live map
+ * (uva.transloc.com). It is undocumented and unofficial: no published API or terms for
+ * third-party use, so it may change without notice. Route IDs match UVA's GTFS route
+ * IDs without the "TL-" prefix (Gold Line = 67). GroundSpeed is taken to be mph.
+ * Buses flagged IsOnRoute=false (e.g. deadheading) are dropped.
+ */
+export function parseRideSystemsVehicles(body: unknown, opts: { routeIds?: string[] } = {}): TelemetryFix[] {
+  if (!Array.isArray(body)) throw new TranslocParseError("RideSystems response is not a vehicle list");
+  const fixes: TelemetryFix[] = [];
+  for (const raw of body) {
+    if (!isObject(raw) || raw.IsOnRoute === false) continue;
+    const vehicleId = id(raw.VehicleID);
+    const lat = num(raw.Latitude);
+    const lon = num(raw.Longitude);
+    const timestamp = parseMsDate(raw.TimeStamp);
+    if (vehicleId === null || lat === null || lon === null || !Number.isFinite(timestamp)) continue;
+    const mph = num(raw.GroundSpeed);
+    fixes.push({
+      vehicleId,
+      callName: id(raw.Name) ?? vehicleId,
+      routeId: id(raw.RouteID),
+      lat,
+      lon,
+      headingDeg: num(raw.Heading),
+      speedMps: mph === null ? null : mph * MPH_TO_MPS,
+      timestamp,
+    });
+  }
+  const routes = opts.routeIds;
+  return routes?.length ? fixes.filter((f) => f.routeId !== null && routes.includes(f.routeId)) : fixes;
+}
+
+/** Parse either supported format: a RideSystems vehicle array or a TransLoc OpenAPI 1.2 body. */
+export function parseVehicles(body: unknown, opts: { routeIds?: string[] } = {}): TelemetryFix[] {
+  return Array.isArray(body) ? parseRideSystemsVehicles(body, opts) : parseTranslocVehicles(body, opts);
+}
+
 export interface TranslocPollerOptions {
   url: string;
   fetchImpl?: FetchLike;
@@ -236,7 +282,7 @@ export class TranslocPoller {
         cache: "no-store",
       });
       if (!res.ok) throw new Error(`TransLoc HTTP ${res.status}`);
-      return parseTranslocVehicles(await res.json(), { routeIds: this.routeIds });
+      return parseVehicles(await res.json(), { routeIds: this.routeIds });
     } catch (e) {
       if (timedOut) throw new Error(`TransLoc request timed out after ${this.timeoutMs} ms`);
       throw e;

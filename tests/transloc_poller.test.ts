@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "./fixtures/transloc-vehicles.json";
+import rideSystems from "./fixtures/ridesystems-vehicles.json";
 import {
   DEFAULT_POLL_INTERVAL_MS,
   TranslocParseError,
   TranslocPoller,
   createTranslocPollerFromEnv,
+  parseRideSystemsVehicles,
   parseTranslocVehicles,
+  parseVehicles,
   type FetchLike,
 } from "@/services/translocPoller";
 
@@ -254,6 +257,39 @@ describe("TranslocPoller", () => {
     expect(onUpdate.mock.calls[1][0].status).toBe("cached");
     expect(poller.getSnapshot().status).toBe("cached");
     poller.stop();
+  });
+});
+
+describe("RideSystems feed (the public UVA tracker's map feed)", () => {
+  // First row is a real response captured on 2026-11-05 (Night Pilot, route 59);
+  // the Gold Line (route 67) rows are sample values in the same format.
+  it("parses the RideSystems GetMapVehiclePoints format", () => {
+    const [night] = parseRideSystemsVehicles(rideSystems);
+    expect(night).toMatchObject({ vehicleId: "2", callName: "12132", routeId: "59", lat: 38.03375, lon: -78.50848, headingDeg: 273 });
+    expect(night.timestamp).toBe(1793886146000);
+  });
+
+  it("converts GroundSpeed from mph to m/s", () => {
+    const [night] = parseRideSystemsVehicles(rideSystems);
+    expect(night.speedMps).toBeCloseTo(14.00098423911 * 0.44704, 6);
+  });
+
+  it("keeps only the Gold Line and drops buses that are off route or malformed", () => {
+    const gold = parseRideSystemsVehicles(rideSystems, { routeIds: ["67"] });
+    expect(gold.map((v) => v.callName)).toEqual(["12140", "12141"]);
+  });
+
+  it("detects the feed format automatically", () => {
+    expect(parseVehicles(rideSystems, { routeIds: ["67"] })).toHaveLength(2);
+    expect(parseVehicles(fixture, { routeIds: [GOLD] })).toHaveLength(2);
+    expect(() => parseVehicles("nope")).toThrow(TranslocParseError);
+  });
+
+  it("polls a RideSystems URL with the same poller", async () => {
+    const poller = new TranslocPoller({ url: URL, fetchImpl: queuedFetch(rideSystems), routeIds: ["67"] });
+    const snap = await poller.pollOnce();
+    expect(snap.status).toBe("live");
+    expect(snap.vehicles).toHaveLength(2);
   });
 });
 

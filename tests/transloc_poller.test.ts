@@ -6,6 +6,8 @@ import {
   TranslocParseError,
   TranslocPoller,
   createTranslocPollerFromEnv,
+  DEFAULT_ROUTE_IDS,
+  DEFAULT_VEHICLES_URL,
   parseRideSystemsVehicles,
   parseTranslocVehicles,
   parseVehicles,
@@ -301,8 +303,23 @@ describe("RideSystems feed (the public UVA tracker's map feed)", () => {
 });
 
 describe("createTranslocPollerFromEnv", () => {
-  it("returns null when no feed URL is configured", () => {
-    expect(createTranslocPollerFromEnv({})).toBeNull();
+  it("defaults to UVA's public feed and the Gold Line when nothing is configured", () => {
+    for (const env of [{}, { TRANSLOC_VEHICLES_URL: "", TRANSLOC_ROUTE_IDS: "" }]) {
+      const poller = createTranslocPollerFromEnv(env)!;
+      expect(poller).toBeInstanceOf(TranslocPoller);
+      expect(poller.url).toBe(DEFAULT_VEHICLES_URL);
+      expect(poller.routeIds).toEqual(DEFAULT_ROUTE_IDS);
+    }
+  });
+
+  it("returns null when the live feed is turned off", () => {
+    for (const v of ["off", "OFF", " false ", "simulated"]) {
+      expect(createTranslocPollerFromEnv({ TRANSLOC_VEHICLES_URL: v })).toBeNull();
+    }
+  });
+
+  it("does not apply the default route filter to a custom feed", () => {
+    expect(createTranslocPollerFromEnv({ TRANSLOC_VEHICLES_URL: URL })!.routeIds).toBeUndefined();
   });
 
   it("builds a poller from environment variables", () => {

@@ -17,12 +17,7 @@ npm run dev          # http://localhost:3000
 
 No API keys are needed. Optional keys are described in [Environment variables](#environment-variables).
 
-**Live buses (optional).** To show real Gold Line buses, create `.env.local` with:
-
-```bash
-TRANSLOC_VEHICLES_URL=https://uva.transloc.com/Services/JSONPRelay.svc/GetMapVehiclePoints?apiKey=8882812681&isPublicMap=true
-TRANSLOC_ROUTE_IDS=67
-```
+**Live buses (on by default).** The app reads real Gold Line positions from UVA's public live map feed with no setup. Outside service hours, or if the feed is down, it falls back to labelled simulated shuttles. To force the simulation (e.g. for a repeatable demo), put `TRANSLOC_VEHICLES_URL=off` in `.env.local`.
 
 This is the **unofficial, undocumented** RideSystems feed behind UVA's public live map (uva.transloc.com). It has no published API or terms for third-party use, can change or stop without notice, and is used here at one request per 5 s per server. For anything beyond a class demo, ask UVA Parking & Transportation for official access. Route 67 is the Gold Line (it matches GTFS route `TL-67`; route 59 in the same feed is the Night Pilot). Arrival times are always TrueTransit's model, not official UTS predictions.
 
@@ -49,7 +44,7 @@ This is the **unofficial, undocumented** RideSystems feed behind UVA's public li
 - The simulation **starts at the current date and time in Charlottesville** (America/New_York), so the clock, weekday traffic patterns, driver-break quarter-hour marks and every ETA follow from "now". At 1× it keeps pace with real time while the tab is open; *Reset* restarts it from the current time. (The Analytics demo scenarios still use a fixed Tuesday 8:05 AM start so their scores are reproducible.)
 - Four simulated shuttles (TransLoc showed four on the Gold Line on 2026-11-03) move smoothly along the route geometry (never teleporting), with acceleration, braking, stop dwell, **driver breaks** at the Barracks Road Shopping Center (McDonald's) stop and Hereford Dr @ Runk Dining Hall, and occasional GPS dropouts.
 - **Stop details view** (`src/components/StopDetailsView.tsx`): select a stop (dropdown, map, or the *All stops · next bus* list) to see each shuttle's AI-corrected ETA as a live countdown, with status badges (**Driver Break Active**, **Delayed +Nm**, On time, Boarding), clock time, 10–90% range, confidence, stops away, GPS age, and notes (break point and expected departure, traffic, rider reports). Expand a card to see the neural-net, no-context-net, baseline, historical estimates and the break time included.
-- **Live mode** (`src/services/translocPoller.ts`, `/api/vehicles`): when `TRANSLOC_VEHICLES_URL` is set, the server polls the vehicle feed every 5 s (cached, with timeouts and backoff) and the app switches to **real Gold Line buses**: the map, countdowns and badges come from their GPS positions through the same ETA engine, and the header shows *Live data*. If no Gold Line bus has reported in the last 3 minutes (or the feed fails), it falls back to the simulation and says so. Off by default.
+- **Live mode** (`src/services/translocPoller.ts`, `/api/vehicles`): by default the server polls the vehicle feed every 5 s (cached, with timeouts and backoff) and the app switches to **real Gold Line buses**: the map, countdowns and badges come from their GPS positions through the same ETA engine, and the header shows *Live data*. If no Gold Line bus has reported in the last 3 minutes (or the feed fails), it falls back to the simulation and says so. Set `TRANSLOC_VEHICLES_URL=off` to turn it off, or point it at another feed.
 - **Conditions**: corridor traffic, weather, campus events, rider reports. Each value is tagged with its source (Simulated / Demo control / Open-Meteo / Google Routes / Rider reports).
 - **Unusual stops**: possible extended stops detected from GPS movement history, always marked *Inferred*.
 - **Report an issue**: anonymous rider reports (no personal info collected).
@@ -151,6 +146,8 @@ Copy `.env.example` to `.env.local`. **All are optional.**
 | Variable | Used by | Without it |
 |---|---|---|
 | `GOOGLE_MAPS_API_KEY` | `/api/traffic` (server only) | Traffic is a deterministic simulated time-of-day pattern, labelled *Simulated* |
+| `TRANSLOC_VEHICLES_URL` | `/api/vehicles` (server only) | Uses UVA's public live map feed; set to `off` for simulated shuttles only |
+| `TRANSLOC_ROUTE_IDS` | `/api/vehicles` | `67` (Gold Line) with the default feed |
 
 **Google Routes API setup.** Create a key in Google Cloud Console, enable the **Routes API**, and restrict the key to that API (and to your server's IPs if possible). Never expose it with `NEXT_PUBLIC_`. The route calls `computeRoutes` three times (one per corridor) and caches for 5 minutes per server instance, i.e. about 860 calls per day per instance at most. Check current Google Maps Platform pricing and set a quota cap. Google's travel times describe **cars on nearby roads**: they are used only as a model input and are never drawn as or substituted for the shuttle route.
 

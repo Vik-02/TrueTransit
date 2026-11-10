@@ -99,7 +99,7 @@ All 87 tests written since the MVP prototype (the 68 Alpha-issue tests and 19 po
 
 ## Known limitations
 
-- **Live vehicle data comes from an unofficial feed.** Real Gold Line positions come from the RideSystems feed behind UVA's public live map (verified on 2026-11-05 with two buses in service). The feed is undocumented, so it may change without notice. Its `TimeStamp` field was once seen 7 hours off, so report times are taken from each vehicle's report age instead. Without `TRANSLOC_VEHICLES_URL` set, or outside Gold Line service hours, the app shows labelled simulated shuttles.
+- **Live vehicle data comes from an unofficial feed.** Real Gold Line positions come from the RideSystems feed behind UVA's public live map (verified on 2026-11-05 with two buses in service). The feed is undocumented, so it may change without notice. Its `TimeStamp` field was once seen 7 hours off, so report times are taken from each vehicle's report age instead. With `TRANSLOC_VEHICLES_URL=off`, or outside Gold Line service hours, the app shows labelled simulated shuttles.
 - **The model has not been retrained on real data.** Live buses are predicted by the engine trained on simulated trips.
 - **Break points are team field observation**, not a published UTS schedule. They cover the Gold Line's Emmet St routing only; the variant that turns toward Shannon Library from McCormick Rd is out of scope for this MVP.
 - **Accuracy is synthetic** (see above).

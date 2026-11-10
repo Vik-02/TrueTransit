@@ -2,10 +2,11 @@ import { connection } from "next/server";
 import { createTranslocPollerFromEnv, type TranslocPoller } from "@/services/translocPoller";
 
 /**
- * Gold Line vehicle telemetry from the TransLoc feed, when one is configured.
- * One poller per server instance; its rate limit means at most one upstream request
- * per 5 s no matter how many clients poll this route. Without TRANSLOC_VEHICLES_URL
- * it returns { configured: false } and the app keeps its simulated shuttles.
+ * Gold Line vehicle telemetry, from UVA's public live-map feed by default (or the feed
+ * in TRANSLOC_VEHICLES_URL). One poller per server instance; its rate limit means at
+ * most one upstream request per 5 s no matter how many clients poll this route. With
+ * TRANSLOC_VEHICLES_URL=off it returns { configured: false } and the app keeps its
+ * simulated shuttles.
  */
 
 let poller: TranslocPoller | null | undefined;

@@ -9,9 +9,9 @@
  *   cached       the latest request failed; serving the last good data (may be `stale`)
  *   unavailable  no request has succeeded yet
  *
- * Access note: TransLoc's feed requires credentials/permission from UTS or TransLoc.
- * Nothing here is wired to a real key; the endpoint and key come from env vars
- * (see `.env.example`), and without them the app keeps using its simulation.
+ * Feed: by default it reads UVA's public live-map feed (DEFAULT_VEHICLES_URL), so the
+ * app shows real Gold Line buses with no setup. Env vars (see `.env.example`) can point
+ * it at another feed or set TRANSLOC_VEHICLES_URL=off to use only the simulation.
  */
 
 export const DEFAULT_POLL_INTERVAL_MS = 5000;
@@ -299,20 +299,39 @@ export class TranslocPoller {
 }
 
 /**
- * Build a poller from environment variables, or null when no feed is configured.
- *   TRANSLOC_VEHICLES_URL    full vehicles.json URL (required)
- *   TRANSLOC_ROUTE_IDS       comma-separated route IDs to keep (Gold Line)
+ * UVA's public live-map feed (RideSystems GetMapVehiclePoints), used when no feed is
+ * configured so a fresh clone shows real buses with no setup. The apiKey is the one the
+ * public map page itself ships to every browser, not a private credential. Unofficial and
+ * undocumented: it may change or stop working, in which case the app falls back to its
+ * simulation.
+ */
+export const DEFAULT_VEHICLES_URL =
+  "https://uva.transloc.com/Services/JSONPRelay.svc/GetMapVehiclePoints?apiKey=8882812681&isPublicMap=true";
+/** Gold Line in the RideSystems feed (matches GTFS route TL-67). */
+export const DEFAULT_ROUTE_IDS = ["67"];
+
+/** Values of TRANSLOC_VEHICLES_URL that turn the live feed off and force the simulation. */
+const DISABLED_VALUES = new Set(["off", "false", "0", "none", "simulated"]);
+
+/**
+ * Build a poller from environment variables, or null when the live feed is turned off.
+ *   TRANSLOC_VEHICLES_URL    feed URL; unset or empty uses DEFAULT_VEHICLES_URL,
+ *                            "off" disables the feed (simulated shuttles only)
+ *   TRANSLOC_ROUTE_IDS       comma-separated route IDs to keep; defaults to the Gold
+ *                            Line when using the default feed
  *   TRANSLOC_API_KEY         optional key, sent in TRANSLOC_API_KEY_HEADER (default X-Api-Key)
  */
 export function createTranslocPollerFromEnv(
   env: Record<string, string | undefined>,
   extra: Partial<TranslocPollerOptions> = {},
 ): TranslocPoller | null {
-  const url = env.TRANSLOC_VEHICLES_URL?.trim();
-  if (!url) return null;
-  const routeIds = env.TRANSLOC_ROUTE_IDS?.split(",")
+  const configured = env.TRANSLOC_VEHICLES_URL?.trim();
+  if (configured && DISABLED_VALUES.has(configured.toLowerCase())) return null;
+  const url = configured || DEFAULT_VEHICLES_URL;
+  let routeIds = env.TRANSLOC_ROUTE_IDS?.split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  if (!routeIds?.length && !configured) routeIds = DEFAULT_ROUTE_IDS;
   const key = env.TRANSLOC_API_KEY?.trim();
   const headers = key ? { [env.TRANSLOC_API_KEY_HEADER?.trim() || "X-Api-Key"]: key } : {};
   return new TranslocPoller({ url, routeIds: routeIds?.length ? routeIds : undefined, headers, ...extra });

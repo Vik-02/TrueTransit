@@ -56,6 +56,46 @@ describe("getWeatherSnapshot", () => {
     });
   });
 
+  it("reuses the successful response until its ten-minute cache expires", async () => {
+    const fetchMock = vi.fn<WeatherFetch>(async () => openMeteoResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const { getWeatherSnapshot } = await loadWeatherService();
+
+    const first = await getWeatherSnapshot();
+    await vi.advanceTimersByTimeAsync(9 * 60 * 1000);
+    const cached = await getWeatherSnapshot();
+
+    expect(cached).toBe(first);
+    expect(fetchMock).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(60 * 1000 + 1);
+    await getWeatherSnapshot();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("coalesces concurrent cache misses into one upstream request", async () => {
+    let resolveResponse!: (response: Response) => void;
+    const fetchMock = vi.fn<WeatherFetch>(
+      () =>
+        new Promise((resolve) => {
+          resolveResponse = resolve;
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { getWeatherSnapshot } = await loadWeatherService();
+
+    const first = getWeatherSnapshot();
+    const second = getWeatherSnapshot();
+
+    expect(second).toBe(first);
+    expect(fetchMock).toHaveBeenCalledOnce();
+
+    resolveResponse(openMeteoResponse());
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(firstResult).toEqual(secondResult);
+    expect(firstResult.available).toBe(true);
+  });
+
   it("uses zero precipitation and an unknown condition for null or unmapped values", async () => {
     const fetchMock = vi.fn<WeatherFetch>(async () =>
       openMeteoResponse({

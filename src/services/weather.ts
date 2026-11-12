@@ -25,6 +25,7 @@ export interface UnavailableWeatherSnapshot {
 export type WeatherSnapshot = AvailableWeatherSnapshot | UnavailableWeatherSnapshot;
 
 let cache: { at: number; body: AvailableWeatherSnapshot } | null = null;
+let inFlight: Promise<WeatherSnapshot> | null = null;
 
 const WMO: Record<number, string> = {
   0: "Clear",
@@ -93,17 +94,26 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function getWeatherSnapshot(): Promise<WeatherSnapshot> {
-  const now = Date.now();
-  if (cache && now - cache.at < TTL_MS) return cache.body;
+async function fetchWeatherSnapshot(): Promise<WeatherSnapshot> {
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${UVA.lat}&longitude=${UVA.lon}&current=temperature_2m,precipitation,weather_code&timezone=America%2FNew_York`;
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
     const body = parseCurrentConditions(await res.json());
-    cache = { at: now, body };
+    cache = { at: Date.now(), body };
     return body;
   } catch (error) {
     return { available: false, error: errorMessage(error) };
   }
+}
+
+export function getWeatherSnapshot(): Promise<WeatherSnapshot> {
+  const now = Date.now();
+  if (cache && now - cache.at < TTL_MS) return Promise.resolve(cache.body);
+  if (inFlight) return inFlight;
+
+  inFlight = fetchWeatherSnapshot().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
 }

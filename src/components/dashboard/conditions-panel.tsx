@@ -15,6 +15,12 @@ export function ConditionsPanel({ sim }: { sim: Snapshot }) {
     (r) => r.sessionId === sim.sessionId && sim.t - r.simT >= 0 && sim.t - r.simT <= REPORT_TTL_SEC,
   );
   const raining = ctx.weather.precipitationMm > 0.1;
+  const liveWeatherUnavailable = sim.weatherMode === "live" && ctx.weather.source !== "open-meteo";
+  const weatherDetail = liveWeatherUnavailable
+    ? "Live weather unavailable; showing simulated fallback."
+    : ctx.weather.source === "open-meteo" && ctx.weather.observedAt
+      ? `Observed ${ctx.weather.observedAt} (Charlottesville local time).`
+      : undefined;
 
   return (
     <div className="divide-y rounded-xl border bg-white">
@@ -61,6 +67,7 @@ export function ConditionsPanel({ sim }: { sim: Snapshot }) {
         title="Weather"
         value={`${ctx.weather.condition} · ${cToF(ctx.weather.temperatureC)}°F${raining ? ` · ${ctx.weather.precipitationMm.toFixed(1)} mm/h` : ""}`}
         tag={<SourceTag source={ctx.weather.source} />}
+        detail={weatherDetail}
       />
       <Row
         icon={<CalendarDays className="size-4 text-navy" />}
@@ -82,13 +89,26 @@ export function ConditionsPanel({ sim }: { sim: Snapshot }) {
   );
 }
 
-function Row({ icon, title, value, tag }: { icon: React.ReactNode; title: string; value: string; tag: React.ReactNode }) {
+function Row({
+  icon,
+  title,
+  value,
+  tag,
+  detail,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  value: string;
+  tag: React.ReactNode;
+  detail?: string;
+}) {
   return (
     <div className="flex items-start gap-2.5 p-3.5">
       <span className="mt-0.5">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium text-navy">{title}</div>
         <div className="mt-0.5 text-xs text-muted-foreground">{value}</div>
+        {detail && <div className="mt-1 text-[11px] leading-snug text-muted-foreground">{detail}</div>}
       </div>
       {tag}
     </div>

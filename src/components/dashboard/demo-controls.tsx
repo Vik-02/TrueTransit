@@ -91,6 +91,13 @@ export function DemoControls({ sim, selectedStop, className, defaultOpen = true 
               onChange={(v) => c.setWeatherMode(v as WeatherMode)}
             />
           </div>
+          {sim.weatherMode === "live" && (
+            <p className="pl-6 text-[11px] leading-snug text-muted-foreground" role="status">
+              {liveWeatherOk
+                ? `Open-Meteo · observed ${sim.liveWeather?.observedAt} (Charlottesville local time)`
+                : "Live weather unavailable; using simulated fallback and retrying automatically."}
+            </p>
+          )}
 
           {googleOk && (
             <div className="flex items-center gap-2.5">

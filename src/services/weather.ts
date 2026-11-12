@@ -6,7 +6,25 @@
 
 const UVA = { lat: 38.0336, lon: -78.508 };
 const TTL_MS = 10 * 60 * 1000;
-let cache: { at: number; body: object } | null = null;
+
+export interface AvailableWeatherSnapshot {
+  available: true;
+  source: "open-meteo";
+  /** Open-Meteo precipitation accumulation for the current hour, treated as mm/h. */
+  precipitationMm: number;
+  temperatureC: number;
+  condition: string;
+  observedAt: string;
+}
+
+export interface UnavailableWeatherSnapshot {
+  available: false;
+  error: string;
+}
+
+export type WeatherSnapshot = AvailableWeatherSnapshot | UnavailableWeatherSnapshot;
+
+let cache: { at: number; body: AvailableWeatherSnapshot } | null = null;
 
 const WMO: Record<number, string> = {
   0: "Clear",
@@ -34,27 +52,58 @@ const WMO: Record<number, string> = {
   99: "Thunderstorm",
 };
 
-export async function getWeatherSnapshot(): Promise<object> {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function parseCurrentConditions(value: unknown): AvailableWeatherSnapshot {
+  if (!isRecord(value) || !isRecord(value.current)) {
+    throw new Error("Open-Meteo response has no current conditions");
+  }
+
+  const current = value.current;
+  const observedAt = current.time;
+  const temperatureC = current.temperature_2m;
+  const precipitation = current.precipitation;
+  const weatherCode = current.weather_code;
+
+  if (typeof observedAt !== "string" || observedAt.trim() === "" || !Number.isFinite(Date.parse(observedAt))) {
+    throw new Error("Open-Meteo response has an invalid observation time");
+  }
+  if (typeof temperatureC !== "number" || !Number.isFinite(temperatureC)) {
+    throw new Error("Open-Meteo response has an invalid temperature");
+  }
+  if (precipitation !== null && (typeof precipitation !== "number" || !Number.isFinite(precipitation) || precipitation < 0)) {
+    throw new Error("Open-Meteo response has invalid precipitation");
+  }
+  if (typeof weatherCode !== "number" || !Number.isInteger(weatherCode)) {
+    throw new Error("Open-Meteo response has an invalid weather code");
+  }
+
+  return {
+    available: true,
+    source: "open-meteo",
+    precipitationMm: precipitation ?? 0,
+    temperatureC,
+    condition: WMO[weatherCode] ?? "Unknown",
+    observedAt,
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function getWeatherSnapshot(): Promise<WeatherSnapshot> {
   const now = Date.now();
   if (cache && now - cache.at < TTL_MS) return cache.body;
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${UVA.lat}&longitude=${UVA.lon}&current=temperature_2m,precipitation,weather_code&timezone=America%2FNew_York`;
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
-    const data = (await res.json()) as {
-      current: { time: string; temperature_2m: number; precipitation: number; weather_code: number };
-    };
-    const body = {
-      available: true,
-      source: "open-meteo",
-      precipitationMm: data.current.precipitation ?? 0,
-      temperatureC: data.current.temperature_2m,
-      condition: WMO[data.current.weather_code] ?? "Unknown",
-      observedAt: data.current.time,
-    };
+    const body = parseCurrentConditions(await res.json());
     cache = { at: now, body };
     return body;
-  } catch (e) {
-    return { available: false, error: (e as Error).message };
+  } catch (error) {
+    return { available: false, error: errorMessage(error) };
   }
 }

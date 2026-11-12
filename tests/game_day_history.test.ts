@@ -48,6 +48,9 @@ describe("football event windows", () => {
     expect(() => parseGames([...games, ...games])).toThrow();
     expect(() => parseGames([...games, { ...games[0], id: "other" }])).toThrow();
   });
+  it("rejects impossible calendar dates instead of silently normalising them", () => {
+    expect(() => parseGames([{ ...games[0], impactStartsAt: "2026-02-30T12:00:00Z" }])).toThrow();
+  });
 });
 
 describe("historical Gold Line segment ingestion", () => {
@@ -81,5 +84,10 @@ describe("historical Gold Line segment ingestion", () => {
   });
   it("requires dataset provenance instead of presenting fixtures as recorded history", () => {
     expect(() => prepareHistory({ segments: [] }, [])).toThrow();
+  });
+  it("groups all dates touched by an overnight game, including after its impact window", () => {
+    const overnight = parseGames([{ ...games[0], endsAt: "2026-11-08T05:30:00Z", impactEndsAt: "2026-11-08T07:00:00Z" }]);
+    const row = segment({ observedAt: "2026-11-08T08:00:00Z", arrivedAt: "2026-11-08T08:05:00Z" });
+    expect(prepareHistory(document([row]), overnight).samples[0]).toMatchObject({ gameId: null, group: "game:home-1" });
   });
 });

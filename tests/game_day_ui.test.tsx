@@ -46,4 +46,14 @@ describe("Gold Line game day UI", () => {
     render(<ConditionsPanel sim={sim.getSnapshot()} />);
     expect(screen.getByText(/off the supported route.*estimates unavailable/i)).toBeInTheDocument();
   });
+  it("ignores delayed off-route telemetry rather than erasing a newer valid position", () => {
+    const sim = new SimController(() => nowMs);
+    sim.ingestGameDay(config);
+    const p = route.pointAt(0);
+    const fix = { vehicleId: "bus", callName: "1", routeId: "67", lat: p.lat, lon: p.lon, timestamp: nowMs, speedMps: 5, headingDeg: 0 };
+    sim.ingestLive({ configured: true, status: "live", vehicles: [fix] });
+    sim.ingestLive({ configured: true, status: "live", vehicles: [{ ...fix, timestamp: nowMs - 1000, lat: p.lat + 0.02 }] });
+    expect(sim.getSnapshot().mode).toBe("live");
+    expect(sim.getSnapshot().football?.unsupportedVehicles).toBe(0);
+  });
 });

@@ -72,6 +72,8 @@ describe("isolated historical training", () => {
     expect(result.report.test.samples).toBe(split.test.length);
     expect(result.report.test).toHaveProperty("currentModelMaeMin");
     expect(result.report.test).toHaveProperty("gameDayBaselineMaeMin");
+    expect(result.report.test).toHaveProperty("paired.currentModelMaeMin");
+    expect(result.report.test.paired.samples).toBe(result.report.test.supportedBaselineSamples);
     expect(result.report).toHaveProperty("byPhase");
     expect(result.report).toHaveProperty("byHorizon");
   });

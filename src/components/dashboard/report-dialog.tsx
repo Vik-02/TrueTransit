@@ -105,7 +105,12 @@ export function ReportDialog({ sim, selectedStop }: { sim: Snapshot; selectedSto
                 <SelectTrigger className="w-full" aria-label="Stop or location">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="z-[1400] max-h-72">
+                <SelectContent
+                  side="bottom"
+                  alignItemWithTrigger={false}
+                  collisionAvoidance={{ side: "shift" }}
+                  positionerClassName="z-[1400]"
+                >
                   {stopItems.map((s) => (
                     <SelectItem key={s.value} value={s.value}>
                       {s.label}
@@ -120,7 +125,12 @@ export function ReportDialog({ sim, selectedStop }: { sim: Snapshot; selectedSto
                 <SelectTrigger className="w-full" aria-label="Shuttle">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="z-[1400]">
+                <SelectContent
+                  side="bottom"
+                  alignItemWithTrigger={false}
+                  collisionAvoidance={{ side: "shift" }}
+                  positionerClassName="z-[1400]"
+                >
                   {vehicleItems.map((s) => (
                     <SelectItem key={s.value} value={s.value}>
                       {s.label}

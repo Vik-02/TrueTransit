@@ -7,6 +7,7 @@ import { LAYOVER_GRACE_SEC, MIN_STATIONARY_SEC } from "./detection";
 import { drawScenario, simulateRun } from "./eta/dataset";
 import { observe, type VehicleObservation } from "./eta/observation";
 import { predictArrival, type EtaPrediction } from "./eta/predictor";
+import type { GameDayRuntime } from "./eta/gameDayModel";
 
 /**
  * ETA correction engine (Issue #2).
@@ -152,6 +153,7 @@ export interface CorrectedEta extends EtaPrediction {
 }
 
 export interface PredictOptions {
+  gameDay?: GameDayRuntime;
   ctx?: ContextState;
   reports?: RiderReport[];
   weekend?: boolean;
@@ -192,14 +194,17 @@ export class EtaEngine {
   }
 
   /** Add TransLoc fixes. Off-route positions and repeated/out-of-order timestamps are dropped. */
-  ingestTelemetry(fixes: TelemetryFix[]) {
+  ingestTelemetry(fixes: TelemetryFix[], opts: { forgetOffRoute?: boolean } = {}) {
     for (const f of fixes) {
       const history = this.histories.get(f.vehicleId) ?? [];
       const last = history[history.length - 1];
       const clock = serviceClock(f.timestamp);
-      if (last && clock.secondsOfDay <= last.t) continue;
       const p = projectToRoute(f.lat, f.lon, last?.s);
-      if (p.offsetM > this.maxOffRouteM) continue;
+      if (p.offsetM > this.maxOffRouteM) {
+        if (opts.forgetOffRoute) this.histories.delete(f.vehicleId);
+        continue;
+      }
+      if (last && clock.secondsOfDay <= last.t) continue;
       const v = f.speedMps ?? (last ? route.forwardDistance(last.s, p.s) / (clock.secondsOfDay - last.t) : 0);
       history.push({ t: clock.secondsOfDay, s: p.s, v });
       if (history.length > this.historyLimit) history.splice(0, history.length - this.historyLimit);
@@ -230,7 +235,7 @@ export class EtaEngine {
     const ctx = opts.ctx ?? defaultContext(now, weekend);
     const p = predictArrival(
       { obs, targetStop: stopIndex, ctx, now, weekend, reports: opts.reports ?? [], fleet: opts.fleet },
-      { useNeuralNet: this.useNeuralNet },
+      { useNeuralNet: this.useNeuralNet, gameDay: opts.gameDay },
     );
     return correct(p, detectDriverBreak(obs, now));
   }

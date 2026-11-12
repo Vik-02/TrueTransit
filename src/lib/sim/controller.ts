@@ -9,6 +9,10 @@ import { serviceClock } from "@/ai/etaEngine";
 import type { TelemetryFix } from "@/services/translocPoller";
 import { addDays, serviceStatus, type GoldSchedule, type ServiceStatus } from "@/lib/gtfs";
 import goldSchedule from "@/data/gold-schedule.json";
+import { parseGames, resolveGame, type GamePhase } from "@/lib/gameDay";
+import { validateBundle, type GameDayRuntime } from "@/ai/eta/gameDayModel";
+import type { GameDayConfig } from "@/services/gameDay";
+import { projectToRoute } from "@/ai/etaEngine";
 
 /** Scheduled Gold Line service (UVA static GTFS feed, imported by scripts/import-gtfs.ts). */
 export const GOLD_SCHEDULE = goldSchedule as GoldSchedule;
@@ -84,6 +88,7 @@ export interface HistoryPoint {
 }
 
 export interface Snapshot {
+  football?: { enabled: boolean; eventName: string | null; phase: GamePhase | null; source: string | null; provenance: "recorded" | "fixture" | null; error: string | null; unsupportedVehicles: number };
   t: number;
   dayOfWeek: number;
   /** Scheduled Gold Line service at the simulated time (from the GTFS schedule). */
@@ -185,6 +190,8 @@ export class SimController {
   /** Live mode: real Gold Line buses from the vehicle feed, through their own engine and detector. */
   mode: "live" | "simulated" = "simulated";
   private liveEta = new EtaEngine();
+  private gameDayConfig: GameDayConfig | null = null;
+  private offRouteVehicles = new Map<string, number>();
   private liveDetector = new ExtendedStopDetector();
   private liveObs: VehicleObservation[] = [];
   private liveLabels = new Map<string, string>();
@@ -279,12 +286,12 @@ export class SimController {
   }
 
   private async refreshWeather() {
-    await this.pollWeather();
+    await Promise.all([this.pollWeather(), this.pollGameDay()]);
     if (this.started) this.refresh();
   }
 
   private async fetchExternal() {
-    await this.pollWeather();
+    await Promise.all([this.pollWeather(), this.pollGameDay()]);
     try {
       const res = await fetch("/api/traffic");
       this.googleTraffic = (await res.json()) as GoogleTraffic;
@@ -315,6 +322,31 @@ export class SimController {
     return serviceClock(this.clock()).secondsOfDay;
   }
 
+  /** Explicit candidate configuration; the ordinary predictor remains the default. */
+  ingestGameDay(config: GameDayConfig) {
+    try {
+      this.gameDayConfig = { ...config, games: parseGames(config.games), enabled: config.enabled && validateBundle(config.bundle) };
+    } catch {
+      this.gameDayConfig = { enabled: false, games: [], bundle: null, error: "Game day configuration unavailable." };
+    }
+    this.refresh();
+  }
+
+  private async pollGameDay() {
+    try {
+      const response = await fetch("/api/game-day", { signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error("Game day configuration unavailable");
+      this.ingestGameDay(await response.json() as GameDayConfig);
+    } catch {
+      this.ingestGameDay({ enabled: false, games: [], bundle: null, error: "Game day configuration unavailable; using the standard model." });
+    }
+  }
+
+  private gameDayRuntime(): GameDayRuntime | undefined {
+    const config = this.gameDayConfig;
+    return config?.enabled && config.bundle ? { enabled: true, games: config.games, bundle: config.bundle, nowMs: this.clock() } : undefined;
+  }
+
   /**
    * Take a vehicle-feed response. Usable Gold Line fixes switch the app to live mode;
    * an empty, stale, failed or unconfigured feed (or only old reports) falls back to the simulation.
@@ -323,7 +355,13 @@ export class SimController {
     const vehicles = body.vehicles ?? [];
     this.vehicleFeed = { configured: body.configured, status: body.status, vehicleCount: vehicles.length, error: body.error ?? null };
     if (body.configured && body.status === "live" && !body.stale) {
-      this.liveEta.ingestTelemetry(vehicles);
+      const runtime = this.gameDayRuntime();
+      const gameActive = !!runtime && !!resolveGame(runtime.games, this.clock());
+      if (gameActive) for (const v of vehicles) {
+        if (projectToRoute(v.lat, v.lon).offsetM > this.liveEta.maxOffRouteM) this.offRouteVehicles.set(v.vehicleId, v.timestamp);
+        else this.offRouteVehicles.delete(v.vehicleId);
+      }
+      this.liveEta.ingestTelemetry(vehicles, { forgetOffRoute: gameActive });
       for (const v of vehicles) this.liveLabels.set(v.vehicleId, `Bus ${v.callName}`);
     }
     const now = this.liveNow();
@@ -402,7 +440,7 @@ export class SimController {
     this.liveDetector.update(this.liveObs, now);
     const day = serviceClock(this.clock()).dayOfWeek;
     this.liveEta.useNeuralNet = this.useNeuralNet;
-    const opts = { ctx, reports: [], weekend: isWeekend(day), fleet: this.liveObs };
+    const opts = { ctx, reports: [], weekend: isWeekend(day), fleet: this.liveObs, gameDay: this.gameDayRuntime() };
     this.predictionsByStop = route.stops.map((stop) =>
       this.liveObs.map((obs) => this.liveEta.predictFor(obs, stop.index, now, opts)).sort((a, b) => a.etaSec - b.etaSec),
     );
@@ -591,12 +629,15 @@ export class SimController {
   getSnapshot = () => this.snapshot;
 
   private publish() {
+    const footballConfig = this.gameDayConfig;
+    const activeGame = footballConfig?.enabled ? resolveGame(footballConfig.games, this.clock()) : null;
     const live = this.mode === "live";
     const t = live ? this.liveNow() : this.engine.t;
     const clock = serviceClock(this.clock());
     const detector = live ? this.liveDetector : this.detector;
     this.version++;
     this.snapshot = {
+      football: { enabled: footballConfig?.enabled ?? false, eventName: activeGame?.game.name ?? null, phase: activeGame?.phase ?? null, source: activeGame?.game.source ?? null, provenance: footballConfig?.bundle?.profile.provenance ?? null, error: footballConfig?.error ?? null, unsupportedVehicles: activeGame ? [...this.offRouteVehicles.values()].filter((t) => this.clock() - t <= LIVE_MAX_AGE_SEC * 1000).length : 0 },
       t,
       dayOfWeek: live ? clock.dayOfWeek : this.engine.config.dayOfWeek,
       service: live ? serviceStatus(GOLD_SCHEDULE, clock.dayOfWeek, clock.secondsOfDay, serviceDate(this.clock())) : this.serviceNow(t),

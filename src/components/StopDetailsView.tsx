@@ -234,8 +234,15 @@ function ArrivalCard({
         </div>
       </div>
 
-      {(extended || p.trafficAhead >= 0.55 || p.reportsMatched > 0 || breakNote) && (
+      {(extended || p.trafficAhead >= 0.55 || p.reportsMatched > 0 || breakNote || p.gameDay) && (
         <div className="space-y-1 border-t bg-muted/40 px-3.5 py-2 text-xs">
+          {p.gameDay && (
+            <p className="text-foreground/80">
+              {p.gameDay.applied
+                ? `Expected game day adjustment: ${p.gameDay.delaySec >= 0 ? "+" : ""}${(p.gameDay.delaySec / 60).toFixed(1)} min from ${p.gameDay.matchedGames} comparable games; an estimate, not a measured delay.${p.gameDay.provenance === "fixture" ? " Fixture data, not measured history." : ""}`
+                : "Insufficient comparable game day history; using the standard model."}
+            </p>
+          )}
           {breakNote && (
             <div className="flex items-center gap-1.5 text-foreground/80">
               <Coffee className="size-3.5 shrink-0 text-navy" />
@@ -284,6 +291,11 @@ function ArrivalCard({
               )}
             </span>
           </>
+        ) : p.method === "game-day-history" ? (
+          <>
+            <Calculator className="size-3.5 text-navy" />
+            <span className="font-medium text-navy">Historical game day estimate</span>
+          </>
         ) : (
           <>
             <Calculator className="size-3.5 text-amber-700" />
@@ -307,6 +319,7 @@ function ModelBreakdown({ p }: { p: CorrectedEta }) {
     ["Speed–distance baseline", m(p.baselineSec), p.method === "baseline-fallback"],
     ["Typical (historical avg. + breaks)", m(p.typicalSec), false],
     ["Driver break time included", m(p.breakCompensationSec), false],
+    ...(p.gameDay?.applied ? [["Game day baseline + breaks", m(p.gameDay.adjustedBaselineSec), p.method === "game-day-history"] as [string, string, boolean]] : []),
   ];
   return (
     <div className="border-t bg-muted/30 px-3.5 py-3 text-xs">
@@ -328,8 +341,9 @@ function ModelBreakdown({ p }: { p: CorrectedEta }) {
         <span className="text-right text-foreground/80">{congestionLabel(p.trafficAhead)}</span>
       </div>
       <p className="mt-2.5 leading-relaxed text-muted-foreground">
-        Model trained on synthetic simulated trips, not real UTS history. Range is the 10th–90th percentile error from
-        held-out simulated runs.
+        {p.gameDay?.applied
+          ? `Historical source: ${p.gameDay.trainingSource}. ${p.gameDay.modelUsed ? "Experimental correction model; range comes from validation segment errors." : "Range is a conservative heuristic and has not been calibrated on game day arrivals."}`
+          : "Model trained on synthetic simulated trips, not real UTS history. Range is the 10th–90th percentile error from held-out simulated runs."}
       </p>
     </div>
   );

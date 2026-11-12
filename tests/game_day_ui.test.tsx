@@ -39,7 +39,7 @@ describe("Gold Line game day UI", () => {
     const sim = new SimController(() => nowMs);
     sim.ingestGameDay(config);
     const p = route.pointAt(0);
-    const fix = { vehicleId: "bus", callName: "1", routeId: "67", lat: p.lat, lon: p.lon, timestamp: nowMs, speedMps: 5, heading: 0 };
+    const fix = { vehicleId: "bus", callName: "1", routeId: "67", lat: p.lat, lon: p.lon, timestamp: nowMs, speedMps: 5, headingDeg: 0 };
     sim.ingestLive({ configured: true, status: "live", stale: false, vehicles: [fix] });
     sim.ingestLive({ configured: true, status: "live", stale: false, vehicles: [{ ...fix, timestamp: nowMs + 1000, lat: p.lat + 0.02 }] });
     expect(sim.getSnapshot().predictionsByStop.flat().some((p) => p.vehicleId === "bus")).toBe(false);

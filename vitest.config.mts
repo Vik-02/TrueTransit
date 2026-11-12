@@ -14,7 +14,7 @@ export default defineConfig({
       reporter: ["text", "json-summary", "html"],
       reportsDirectory: "coverage",
       // Alpha release scope: the three modules delivered under Issues #1-#3.
-      include: ["src/services/translocPoller.ts", "src/ai/etaEngine.ts", "src/components/StopDetailsView.tsx"],
+      include: ["src/services/translocPoller.ts", "src/ai/etaEngine.ts", "src/components/StopDetailsView.tsx", "src/lib/gameDay.ts", "src/ai/eta/gameDay*.ts", "src/services/gameDay.ts"],
     },
   },
 });

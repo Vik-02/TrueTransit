@@ -76,6 +76,19 @@ export function ConditionsPanel({ sim }: { sim: Snapshot }) {
         tag={<SourceTag source={ctx.event.active ? "demo-control" : "simulated"} />}
       />
       <Row
+        icon={<CalendarDays className="size-4 text-navy" />}
+        title="Football game day"
+        value={sim.football?.enabled
+          ? sim.football.eventName ? `${sim.football.eventName} · ${sim.football.phase === "pregame" ? "Pregame" : sim.football.phase === "in-game" ? "In game" : "Postgame"}` : "No game in the configured impact windows"
+          : "Game day estimates are off"}
+        tag={<span className="text-[10px] text-muted-foreground">{sim.football?.enabled ? "Historical estimate" : "Standard model"}</span>}
+        detail={sim.football?.unsupportedVehicles
+          ? `${sim.football.unsupportedVehicles} Gold Line buses off the supported route; arrival estimates unavailable.`
+          : sim.football?.error ?? (sim.football?.enabled
+            ? `${sim.football.source ?? "Maintained game schedule"}. ${sim.football.provenance === "fixture" ? "Fixture data, not measured history." : "Based on recorded trips where comparable history exists."} Applies to live Gold Line buses only.`
+            : "Requires recorded Gold Line game day history and an enabled candidate.")}
+      />
+      <Row
         icon={<Users className="size-4 text-sky-700" />}
         title="Rider reports"
         value={

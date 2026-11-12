@@ -152,6 +152,26 @@ describe("ETA prediction", () => {
     expect(jam.contextEffectSec!).toBeGreaterThan(calm.contextEffectSec!);
   });
 
+  it("passes precipitation into contextual features and compares dry and wet predictions", () => {
+    const dryContext = ctx({ rain: 0 });
+    const wetContext = ctx({ rain: 2 });
+    const dryFeatures = buildFeatures({ ...base, ctx: dryContext }, true);
+    const wetFeatures = buildFeatures({ ...base, ctx: wetContext }, true);
+    const precipitationIndex = CORE_FEATURES.length + CONTEXT_FEATURES.indexOf("precipitation");
+
+    expect(dryFeatures[precipitationIndex]).toBe(0);
+    expect(wetFeatures[precipitationIndex]).toBeCloseTo(Math.log1p(2), 10);
+
+    const dryPrediction = predictArrival({ ...base, ctx: dryContext }, { useNeuralNet: true });
+    const wetPrediction = predictArrival({ ...base, ctx: wetContext }, { useNeuralNet: true });
+
+    expect(dryPrediction.method).toBe("neural-net");
+    expect(wetPrediction.method).toBe("neural-net");
+    expect(Number.isFinite(dryPrediction.etaSec)).toBe(true);
+    expect(Number.isFinite(wetPrediction.etaSec)).toBe(true);
+    expect(wetPrediction.etaSec).not.toBeCloseTo(dryPrediction.etaSec, 6);
+  });
+
   it("raises the ETA when the bus has been held at a stop much longer than normal", () => {
     const at = route.stops[12].distanceAlongM;
     // Realistic inputs: a bus that just stopped still shows recent movement; a held bus does not.

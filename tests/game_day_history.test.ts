@@ -73,8 +73,8 @@ describe("historical Gold Line segment ingestion", () => {
   it("keeps whole games and ordinary days together with deterministic disjoint splits", () => {
     const rows = Array.from({ length: 12 }, (_, i) => segment({ observedAt: `2026-10-${String(i + 10).padStart(2, "0")}T18:00:00Z`, arrivedAt: `2026-10-${String(i + 10).padStart(2, "0")}T18:05:00Z` }));
     const samples = prepareHistory(document([...rows, ...rows.map((r) => ({ ...r, vehicleId: "bus-2" })), segment()]), parseGames(games)).samples;
-    const split = splitHistory(samples, 17);
-    expect(split).toEqual(splitHistory(samples, 17));
+    const split = splitHistory(samples);
+    expect(split).toEqual(splitHistory(samples));
     const groups = [split.train, split.validation, split.test].map((s) => new Set(s.map((r) => r.group)));
     expect(groups.every((a, i) => groups.every((b, j) => i === j || [...a].every((x) => !b.has(x))))).toBe(true);
     expect(split.train.length + split.validation.length + split.test.length).toBe(samples.length);

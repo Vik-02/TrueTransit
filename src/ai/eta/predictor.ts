@@ -4,6 +4,7 @@ import { buildFeatures, layoverOutlook, reportsAhead, trafficAhead, typicalTrave
 import { predictMinutes, validateModel, type EtaModelFile } from "./mlp";
 import contextModelJson from "./models/eta-context.json";
 import noContextModelJson from "./models/eta-nocontext.json";
+import { applyGameDay, type GameDayPrediction, type GameDayRuntime } from "./gameDayModel";
 
 /**
  * In-app ETA inference. The displayed ETA is the neural network's output
@@ -14,11 +15,12 @@ import noContextModelJson from "./models/eta-nocontext.json";
 export const CONTEXT_MODEL: EtaModelFile | null = validateModel(contextModelJson) ? contextModelJson : null;
 export const NO_CONTEXT_MODEL: EtaModelFile | null = validateModel(noContextModelJson) ? noContextModelJson : null;
 
-export type PredictionMethod = "neural-net" | "baseline-fallback";
+export type PredictionMethod = "neural-net" | "baseline-fallback" | "game-day-history";
 export type Confidence = "high" | "medium" | "low";
 export type DelayStatus = "on-time" | "minor-delay" | "delayed";
 
 export interface EtaPrediction {
+  gameDay?: GameDayPrediction;
   vehicleId: string;
   stopIndex: number;
   /** Seconds from now until arrival (displayed value). */
@@ -62,7 +64,7 @@ function modelMinutes(model: EtaModelFile, features: number[], typicalSec: numbe
   return model.target === "residual-typical" ? typicalSec / 60 + y : y;
 }
 
-export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean }): EtaPrediction {
+export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean; gameDay?: GameDayRuntime }): EtaPrediction {
   const { obs, targetStop } = inp;
   const remainingM = remainingDistance(obs.s, targetStop);
   const baselineSec = baselineEtaSec(obs, targetStop);
@@ -150,7 +152,7 @@ export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean
   const delayStatus: DelayStatus = delaySec > 240 ? "delayed" : delaySec > 90 ? "minor-delay" : "on-time";
   const reports = reportsAhead(obs, targetStop, inp.reports, inp.now);
 
-  return {
+  return applyGameDay({
     vehicleId: obs.vehicleId,
     stopIndex: targetStop,
     etaSec,
@@ -175,5 +177,5 @@ export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean
     boarding,
     freshnessSec: obs.freshnessSec,
     lastFixT: obs.lastFixT,
-  };
+  }, inp, opts.gameDay, opts.useNeuralNet);
 }

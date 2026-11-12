@@ -10,6 +10,7 @@
     "test": "vitest run",
     "train": "tsx scripts/train.ts",
     "train:quick": "tsx scripts/train.ts --quick",
+    "train:game-day": "tsx scripts/train-game-day.ts",
     "evaluate": "tsx scripts/evaluate.ts",
     "evaluate:heldout": "tsx scripts/heldout.ts",
     "import:gtfs": "tsx scripts/import-gtfs.ts",

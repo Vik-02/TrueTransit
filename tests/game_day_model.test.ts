@@ -5,7 +5,7 @@ import { predictArrival } from "@/ai/eta/predictor";
 import { fitGameDayProfile } from "@/ai/eta/gameDayBaseline";
 import { GAME_DAY_FEATURES, buildGameDayFeatures, validateGameDayModel } from "@/ai/eta/gameDayModel";
 import { trainGameDayCandidate, outputDirectory } from "@/ai/eta/gameDayTraining";
-import { splitHistory } from "@/ai/eta/gameDayHistory";
+import { prepareHistory, splitHistory } from "@/ai/eta/gameDayHistory";
 import { parseGames } from "@/lib/gameDay";
 import { futureGame, historyFixture, games } from "./fixtures/game-day";
 
@@ -39,6 +39,16 @@ describe("game day model integration", () => {
     expect(validateGameDayModel({ features: [...GAME_DAY_FEATURES].reverse() })).toBe(false);
     expect(validateGameDayModel(null)).toBe(false);
   });
+  it("uses separately trained corrections and safely ignores incompatible models", () => {
+    const model = { version: 1 as const, features: [...GAME_DAY_FEATURES], mean: GAME_DAY_FEATURES.map(() => 0), std: GAME_DAY_FEATURES.map(() => 1), layers: [{ inSize: GAME_DAY_FEATURES.length, outSize: 1, W: GAME_DAY_FEATURES.map(() => 0), b: [1], activation: "linear" as const }], maxDistanceM: 10000, q10Sec: -20, q90Sec: 20 };
+    const predict = (m: typeof model) => predictArrival(inp, { useNeuralNet: true, gameDay: { ...runtime, bundle: { ...runtime.bundle, model: m } } });
+    expect(validateGameDayModel(model)).toBe(true);
+    expect(predict(model).etaSec).toBeCloseTo(200); // 140 baseline + 60 separately trained residual
+    expect(predict(model).gameDay?.modelUsed).toBe(true);
+    expect(predict({ ...model, features: [...model.features].reverse() }).etaSec).toBeCloseTo(140);
+    expect(validateGameDayModel({ ...model, std: model.std.map(() => 0) })).toBe(false);
+    expect(validateGameDayModel({ ...model, layers: [{ ...model.layers[0], W: [NaN] }] })).toBe(false);
+  });
   it("does not apply historical profiles trained on later observations", () => {
     const p = predictArrival(inp, { useNeuralNet: true, gameDay: { ...runtime, bundle: { ...runtime.bundle, profile: { ...profile, trainedThrough: "2026-12-01T00:00:00Z" } } } });
     expect(p.gameDay?.applied).not.toBe(true);
@@ -68,6 +78,22 @@ describe("isolated historical training", () => {
   it("only permits fresh output folders under artifacts/game-day", () => {
     expect(outputDirectory("run-1")).toMatch(/artifacts\/game-day\/run-1$/);
     for (const name of ["../src/ai/eta/models", "", "/tmp/x", "a/b"]) expect(() => outputDirectory(name)).toThrow();
+  });
+  it("runs historical NN training with independent train, validation and test games", () => {
+    const rows = [], schedule = [];
+    for (let week = 0; week < 14; week++) {
+      const start = Date.parse("2026-10-03T19:00:00Z") + week * 7 * 86400000;
+      if (week >= 3) schedule.push({ ...futureGame, id: `week-${week}`, impactStartsAt: new Date(start - 7200000).toISOString(), kickoffAt: new Date(start + 3600000).toISOString(), endsAt: new Date(start + 14400000).toISOString(), impactEndsAt: new Date(start + 21600000).toISOString() });
+      for (const sample of history.samples.slice(0, route.stops.length)) rows.push({ ...sample, observedAt: new Date(start).toISOString(), arrivedAt: new Date(start + (week >= 3 ? 200 : 100) * 1000).toISOString() });
+    }
+    const parsed = parseGames(schedule);
+    const prepared = prepareHistory({ version: 1, provenance: "fixture", source: "Fixture training smoke test", segments: rows }, parsed);
+    const result = trainGameDayCandidate(prepared, parsed, { epochs: 3 });
+    expect(result.report.warnings.join()).not.toMatch(/Insufficient supported/);
+    expect(result.report.test.adjustedSamples).toBeGreaterThan(0);
+    expect(result.report.byPhase.pregame.samples).toBeGreaterThan(0);
+    if (result.bundle.model) expect(validateGameDayModel(result.bundle.model)).toBe(true);
+    expect(result.report.groups.train.every((g) => !result.report.groups.test.includes(g))).toBe(true);
   });
   it("refuses training when independent groups or ordinary coverage are missing", () => {
     expect(() => trainGameDayCandidate({ ...history, samples: history.samples.filter((r) => r.gameId) }, parseGames(games))).toThrow();

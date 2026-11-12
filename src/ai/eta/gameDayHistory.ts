@@ -1,6 +1,5 @@
 import { route } from "@/lib/route";
 import { epoch, gameDayDate, resolveGame, type FootballGame, type GamePhase } from "@/lib/gameDay";
-import { Rng } from "@/lib/sim/rng";
 
 /** Completed adjacent-stop traversals, exported from recorded GPS/arrival history.
  * actualSec includes normal dwell but excludes explicitly measured driver layovers.
@@ -60,16 +59,21 @@ export function prepareHistory(value: unknown, games: FootballGame[]): PreparedH
   return result;
 }
 
-/** Seeded group split; never split rows from a game/day across partitions. */
-export function splitHistory(samples: HistorySample[], seed = 1743) {
-  const groups = new Rng(seed).shuffle([...new Set(samples.map((s) => s.group))].sort());
+/** Chronological group split; validation/test represent genuinely later days. */
+export function splitHistory(samples: HistorySample[]) {
+  const first = (group: string) => Math.min(...samples.filter((s) => s.group === group).map((s) => Date.parse(s.observedAt)));
+  const groups = [...new Set(samples.map((s) => s.group))].sort((a, b) => first(a) - first(b));
   if (groups.length < 3) throw new Error("Need at least three independent game/day groups");
   const n = Math.max(1, Math.round(groups.length * 0.15));
-  const test = new Set(groups.slice(0, n));
-  const validation = new Set(groups.slice(n, n * 2));
-  return {
+  const test = new Set(groups.slice(-n));
+  const validation = new Set(groups.slice(-n * 2, -n));
+  const split = {
     train: samples.filter((s) => !test.has(s.group) && !validation.has(s.group)),
     validation: samples.filter((s) => validation.has(s.group)),
     test: samples.filter((s) => test.has(s.group)),
   };
+  for (const [before, after] of [[split.train, split.validation], [split.validation, split.test]]) {
+    if (Math.max(...before.map((s) => Date.parse(s.arrivedAt))) >= Math.min(...after.map((s) => Date.parse(s.observedAt)))) throw new Error("Overlapping group time ranges; cannot split without temporal leakage");
+  }
+  return split;
 }

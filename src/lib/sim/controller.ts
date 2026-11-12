@@ -167,7 +167,7 @@ export class SimController {
   speed = 1;
   useNeuralNet = true;
   congestionBoost = false;
-  weatherMode: WeatherMode = "clear";
+  weatherMode: WeatherMode = "live";
   eventActive = false;
   trafficMode: TrafficMode = "simulated";
   liveWeather: LiveWeather | null = null;
@@ -241,7 +241,7 @@ export class SimController {
     this.sessionId = `s${Date.now().toString(36)}`;
     this.congestionBoost = false;
     this.eventActive = false;
-    this.weatherMode = "clear";
+    this.weatherMode = "live";
     this.useNeuralNet = true;
     this.speed = 1;
     this.running = true;

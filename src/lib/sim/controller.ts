@@ -133,6 +133,7 @@ export interface VehicleFeedBody {
 /** Live buses whose last report is older than this are ignored (s). */
 const LIVE_MAX_AGE_SEC = 180;
 const LIVE_POLL_MS = 5000;
+const WEATHER_REFRESH_MS = 10 * 60 * 1000;
 
 const STEP = 0.5;
 const DEMO_CONGESTION_BOOST = 0.55;
@@ -188,6 +189,8 @@ export class SimController {
   private liveObs: VehicleObservation[] = [];
   private liveLabels = new Map<string, string>();
   private liveTimer: ReturnType<typeof setInterval> | null = null;
+  private weatherTimer: ReturnType<typeof setInterval> | null = null;
+  private weatherRequestInFlight = false;
   private startYmd = "";
 
   /** `clock` returns the current epoch ms; the simulation starts (and resets) at that moment. */
@@ -222,12 +225,15 @@ export class SimController {
     };
     this.raf = requestAnimationFrame(loop);
     void this.fetchExternal();
+    this.weatherTimer = setInterval(() => void this.refreshWeather(), WEATHER_REFRESH_MS);
   }
 
   stop() {
     cancelAnimationFrame(this.raf);
     if (this.liveTimer) clearInterval(this.liveTimer);
+    if (this.weatherTimer) clearInterval(this.weatherTimer);
     this.liveTimer = null;
+    this.weatherTimer = null;
     this.started = false;
   }
 
@@ -259,13 +265,26 @@ export class SimController {
   }
 
   // ------------------------------------------------------------------ external context
-  private async fetchExternal() {
+  private async pollWeather() {
+    if (this.weatherRequestInFlight) return;
+    this.weatherRequestInFlight = true;
     try {
       const res = await fetch("/api/weather");
       this.liveWeather = (await res.json()) as LiveWeather;
     } catch (e) {
       this.liveWeather = { available: false, precipitationMm: 0, temperatureC: 0, condition: "", observedAt: "", error: String(e) };
+    } finally {
+      this.weatherRequestInFlight = false;
     }
+  }
+
+  private async refreshWeather() {
+    await this.pollWeather();
+    if (this.started) this.refresh();
+  }
+
+  private async fetchExternal() {
+    await this.pollWeather();
     try {
       const res = await fetch("/api/traffic");
       this.googleTraffic = (await res.json()) as GoogleTraffic;

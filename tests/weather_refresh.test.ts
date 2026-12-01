@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SimController } from "@/lib/sim/controller";
+import { LiveController } from "@/lib/live/controller";
 
 const WEATHER_REFRESH_MS = 10 * 60 * 1000;
 
@@ -54,7 +54,7 @@ describe("weather refresh lifecycle", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const controller = new SimController();
+    const controller = new LiveController();
     controller.start();
     expect(weatherRequests).toBe(1);
 

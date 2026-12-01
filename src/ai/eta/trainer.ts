@@ -4,7 +4,8 @@ import { forward, type DenseLayer } from "./mlp";
 /**
  * Plain-TypeScript MLP training: He initialisation, mini-batch backprop,
  * Adam optimiser, Huber loss, early stopping on validation MAE.
- * Only used by scripts/train.ts and tests, never shipped to the browser.
+ * Used by the server's continuous learner (src/server/history/learner.ts) and tests,
+ * never shipped to the browser.
  */
 
 export interface TrainOptions {
@@ -105,16 +106,28 @@ export function meanAbsError(layers: DenseLayer[], X: number[][], y: number[]): 
   return s / X.length;
 }
 
-export function trainMlp(
+export interface TrainResult {
+  layers: DenseLayer[];
+  bestEpoch: number;
+  history: { epoch: number; trainLoss: number; valMae: number }[];
+}
+
+/**
+ * Training loop as a generator that yields after every mini-batch, so callers can run it
+ * to completion (trainMlp) or spread it over the event loop (trainMlpAsync).
+ * `init` continues from existing weights (warm start) instead of a fresh initialisation.
+ */
+function* trainSteps(
   Xtr: number[][],
   ytr: number[],
   Xval: number[][],
   yval: number[],
-  opts: TrainOptions = DEFAULT_TRAIN_OPTIONS,
-  log: (msg: string) => void = () => {},
-) {
+  opts: TrainOptions,
+  log: (msg: string) => void,
+  init?: DenseLayer[],
+): Generator<void, TrainResult> {
   const rng = new Rng(opts.seed);
-  const layers = initLayers([Xtr[0].length, ...opts.hidden, 1], rng);
+  const layers = init ? structuredClone(init) : initLayers([Xtr[0].length, ...opts.hidden, 1], rng);
   const mW = layers.map((L) => new Float64Array(L.W.length));
   const vW = layers.map((L) => new Float64Array(L.W.length));
   const mb = layers.map((L) => new Float64Array(L.b.length));
@@ -123,9 +136,10 @@ export function trainMlp(
   const b2 = 0.999;
   const eps = 1e-8;
   let step = 0;
-  let best = { mae: Infinity, epoch: -1, layers: structuredClone(layers) };
+  const startMae = init ? meanAbsError(layers, Xval, yval) : Infinity;
+  let best = { mae: startMae, epoch: -1, layers: structuredClone(layers) };
   const order = Array.from({ length: Xtr.length }, (_, i) => i);
-  const history: { epoch: number; trainLoss: number; valMae: number }[] = [];
+  const history: TrainResult["history"] = [];
 
   for (let epoch = 0; epoch < opts.epochs; epoch++) {
     rng.shuffle(order);
@@ -154,6 +168,7 @@ export function trainMlp(
           L.b[i] -= (lr * (mb[l][i] / c1)) / (Math.sqrt(vb[l][i] / c2) + eps);
         }
       });
+      yield;
     }
     const valMae = meanAbsError(layers, Xval, yval);
     history.push({ epoch, trainLoss: lossSum / batches, valMae });
@@ -165,4 +180,38 @@ export function trainMlp(
     }
   }
   return { layers: best.layers, bestEpoch: best.epoch + 1, history };
+}
+
+export function trainMlp(
+  Xtr: number[][],
+  ytr: number[],
+  Xval: number[][],
+  yval: number[],
+  opts: TrainOptions = DEFAULT_TRAIN_OPTIONS,
+  log: (msg: string) => void = () => {},
+  init?: DenseLayer[],
+): TrainResult {
+  const it = trainSteps(Xtr, ytr, Xval, yval, opts, log, init);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Same as trainMlp, but gives the event loop a turn every `yieldEveryBatches` batches. */
+export async function trainMlpAsync(
+  Xtr: number[][],
+  ytr: number[],
+  Xval: number[][],
+  yval: number[],
+  opts: TrainOptions = DEFAULT_TRAIN_OPTIONS,
+  init?: DenseLayer[],
+  yieldEveryBatches = 8,
+): Promise<TrainResult> {
+  const it = trainSteps(Xtr, ytr, Xval, yval, opts, () => {}, init);
+  for (let n = 1; ; n++) {
+    const r = it.next();
+    if (r.done) return r.value;
+    if (n % yieldEveryBatches === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
 }

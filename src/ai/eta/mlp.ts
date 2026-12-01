@@ -15,7 +15,7 @@ export interface DenseLayer {
 export interface CalibrationBucket {
   /** Upper bound of predicted ETA (min) for this bucket. */
   maxMin: number;
-  /** Residual quantiles (actual - predicted), minutes, from validation trips. */
+  /** Residual quantiles (actual - predicted), minutes, from held-out recorded trips. */
   q10: number;
   q90: number;
   mae: number;
@@ -39,14 +39,14 @@ export interface EtaModelFile {
   layers: DenseLayer[];
   calibration: CalibrationBucket[];
   training: {
+    /** What the model was trained on (always recorded real trips). */
     dataset: string;
-    synthetic: true;
-    trainRuns: number;
-    valRuns: number;
-    testRuns: number;
     trainSamples: number;
+    valSamples: number;
     epochs: number;
     trainedAt: string;
+    /** Continued from the previous model's weights rather than trained from scratch. */
+    warmStart: boolean;
     seed: number;
   };
 }

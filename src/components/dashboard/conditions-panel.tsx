@@ -1,11 +1,11 @@
 "use client";
 
-import { CalendarDays, CloudRain, Sun, TrafficCone, Users } from "lucide-react";
+import { CloudRain, Sun, TrafficCone, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CORRIDORS } from "@/lib/route";
 import { effectiveCongestion } from "@/lib/context";
 import { REPORT_TTL_SEC } from "@/lib/reports";
-import type { Snapshot } from "@/lib/sim/controller";
+import type { Snapshot } from "@/lib/live/controller";
 import { cToF, congestionLabel } from "@/lib/format";
 import { SourceTag } from "@/components/bits";
 
@@ -15,9 +15,9 @@ export function ConditionsPanel({ sim }: { sim: Snapshot }) {
     (r) => r.sessionId === sim.sessionId && sim.t - r.simT >= 0 && sim.t - r.simT <= REPORT_TTL_SEC,
   );
   const raining = ctx.weather.precipitationMm > 0.1;
-  const liveWeatherUnavailable = sim.weatherMode === "live" && ctx.weather.source !== "open-meteo";
+  const liveWeatherUnavailable = ctx.weather.source !== "open-meteo";
   const weatherDetail = liveWeatherUnavailable
-    ? "Live weather unavailable; showing simulated fallback."
+    ? "Live weather unavailable; predictions assume dry roads until it's back."
     : ctx.weather.source === "open-meteo" && ctx.weather.observedAt
       ? `Observed ${ctx.weather.observedAt} (Charlottesville local time).`
       : undefined;
@@ -30,7 +30,6 @@ export function ConditionsPanel({ sim }: { sim: Snapshot }) {
           <span className="text-sm font-medium text-navy">Traffic near the route</span>
           <span className="ml-auto flex gap-1">
             <SourceTag source={ctx.traffic.source} />
-            {ctx.traffic.demoBoost > 0 && <SourceTag source="demo-control" />}
           </span>
         </div>
         <ul className="space-y-2">
@@ -55,25 +54,19 @@ export function ConditionsPanel({ sim }: { sim: Snapshot }) {
             );
           })}
         </ul>
-        {ctx.traffic.source === "google-routes" && (
-          <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
-            Road travel-time ratios from Google Routes on nearby streets. Context only, not shuttle GPS.
-          </p>
-        )}
+        <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
+          {ctx.traffic.source === "google-routes"
+            ? "Road travel-time ratios from Google Routes on nearby streets. Context only, not shuttle GPS."
+            : "Typical time-of-day pattern (no traffic API key configured), not measured traffic."}
+        </p>
       </div>
 
       <Row
         icon={raining ? <CloudRain className="size-4 text-sky-700" /> : <Sun className="size-4 text-amber-500" />}
         title="Weather"
-        value={`${ctx.weather.condition} · ${cToF(ctx.weather.temperatureC)}°F${raining ? ` · ${ctx.weather.precipitationMm.toFixed(1)} mm/h` : ""}`}
+        value={liveWeatherUnavailable ? "Unavailable" : `${ctx.weather.condition} · ${cToF(ctx.weather.temperatureC)}°F${raining ? ` · ${ctx.weather.precipitationMm.toFixed(1)} mm/h` : ""}`}
         tag={<SourceTag source={ctx.weather.source} />}
         detail={weatherDetail}
-      />
-      <Row
-        icon={<CalendarDays className="size-4 text-navy" />}
-        title="Campus events"
-        value={ctx.event.active ? `${ctx.event.name}, ${ctx.event.venue}` : "No events affecting the route"}
-        tag={<SourceTag source={ctx.event.active ? "demo-control" : "simulated"} />}
       />
       <Row
         icon={<Users className="size-4 text-sky-700" />}

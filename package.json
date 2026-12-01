@@ -8,12 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "train": "tsx scripts/train.ts",
-    "train:quick": "tsx scripts/train.ts --quick",
-    "evaluate": "tsx scripts/evaluate.ts",
-    "evaluate:heldout": "tsx scripts/heldout.ts",
     "import:gtfs": "tsx scripts/import-gtfs.ts",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "import:lines": "tsx scripts/import-lines.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

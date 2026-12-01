@@ -7,14 +7,16 @@
  * Writes:
  *   src/data/gold-line.json      official route shape + stop coordinates (stop names/order unchanged)
  *   src/data/gold-schedule.json  scheduled service days and hours
+ *   src/data/gold-segment-prior.json  scheduled stop-to-stop times: the starting point of the
+ *                                     ETA history table before real trips are recorded
  *
- * The feed is a schedule only; it has no live vehicle positions. After importing a new
- * shape, retrain (`npm run train`) so segment travel times match the geometry.
+ * The feed is a schedule only; it has no live vehicle positions. Real arrival and
+ * departure times are recorded by the running server (src/server/history/).
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { strFromU8, unzipSync } from "fflate";
-import { extractRoute, extractServiceWindows, type GtfsFiles } from "../src/lib/gtfs";
+import { extractRoute, extractScheduledSegments, extractServiceWindows, type GtfsFiles } from "../src/lib/gtfs";
 
 const FEED_URL = "https://uva.transloc.com/Secure/Admin/Reports/GTFSDownload.aspx";
 const ROUTE_ID = process.env.GTFS_ROUTE_ID ?? "TL-67"; // Gold Line (TransLoc route 67)
@@ -72,9 +74,19 @@ const schedule = {
 };
 writeFileSync(path.join(root, "src/data/gold-schedule.json"), JSON.stringify(schedule, null, 1));
 
+const segments = extractScheduledSegments(files, ROUTE_ID, gold.stops, route.lengthM);
+const prior = {
+  ...segments,
+  source: `Scheduled stop-to-stop times from UVA's static GTFS feed (stop_times.txt), retrieved ${retrievedAt.slice(0, 10)}`,
+  retrievedAt,
+};
+writeFileSync(path.join(root, "src/data/gold-segment-prior.json"), JSON.stringify(prior, null, 1));
+const timed = segments.basis.filter((b) => b === "gtfs-pair").length;
+console.log(`Scheduled segments: ${timed}/${segments.basis.length} from timed GTFS stop pairs, rest from scheduled pace; loop ${(segments.meanSec.reduce((a, b) => a + b, 0) / 60).toFixed(1)} min`);
+
 console.log(`\nRoute ${ROUTE_ID}: shape ${route.shapeId}, ${(route.lengthM / 1000).toFixed(2)} km, ${route.stops.length} stops (max move ${Math.round(maxMove)} m)`);
 console.log("Service windows:", schedule.windows.map((w) => `${w.serviceId} days=${w.days.join("")} ${w.start / 3600}-${(w.end / 3600).toFixed(2)}h ${w.startDate}-${w.endDate}`).join("; "));
-console.log("Wrote src/data/gold-line.json and src/data/gold-schedule.json. Run `npm run train` next.");
+console.log("Wrote src/data/gold-line.json, src/data/gold-schedule.json and src/data/gold-segment-prior.json.");
 }
 
 main().catch((e) => {

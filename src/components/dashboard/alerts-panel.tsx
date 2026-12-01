@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleCheck, Coffee, OctagonPause } from "lucide-react";
-import type { Snapshot } from "@/lib/sim/controller";
+import type { Snapshot } from "@/lib/live/controller";
 import type { StationaryEvent } from "@/ai/detection";
 import { formatClock, formatDuration } from "@/lib/format";
 

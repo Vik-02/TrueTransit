@@ -2,8 +2,6 @@
 
 import { useState } from "react";
 import {
-  Bar,
-  BarChart,
   CartesianGrid,
 
   Line,
@@ -15,12 +13,12 @@ import {
 } from "recharts";
 import { cn } from "@/lib/utils";
 
-/** Model series colours, validated with the dataviz palette checker (CVD + normal-vision separation). */
+/** Estimate series colours, validated with the dataviz palette checker (CVD + normal-vision separation). */
 export const MODEL_SERIES = [
-  { key: "baselineMae", label: "Speed–distance baseline", color: "#2a78d6" },
-  { key: "historicalAvgMae", label: "Historical avg. + breaks", color: "#1baf7a" },
-  { key: "nnNoContextMae", label: "Neural net, no context", color: "#4a3aa7" },
-  { key: "nnContextMae", label: "Neural net + context", color: "#e57200" },
+  { key: "baseline", label: "Speed–distance formula", color: "#2a78d6" },
+  { key: "schedule", label: "Published schedule + breaks", color: "#4a3aa7" },
+  { key: "historical", label: "Recorded history + breaks", color: "#1baf7a" },
+  { key: "learned", label: "History + learned correction", color: "#e57200" },
 ] as const;
 
 export const CORRIDOR_SERIES = [
@@ -108,22 +106,6 @@ export function ChartOrTable({
       </div>
       {view === "chart" ? chart : table}
     </div>
-  );
-}
-
-export function HorizonChart({ data }: { data: Record<string, string | number | null>[] }) {
-  return (
-    <ResponsiveContainer width="100%" height={280}>
-      <BarChart data={data} barGap={2} barCategoryGap="22%" margin={{ top: 18, right: 4, left: -12, bottom: 0 }}>
-        <CartesianGrid vertical={false} stroke="#eceef2" />
-        <XAxis dataKey="label" tick={axisTick} tickLine={false} axisLine={{ stroke: "#d9dde5" }} />
-        <YAxis tick={axisTick} tickLine={false} axisLine={false} unit=" m" width={52} />
-        <Tooltip cursor={{ fill: "rgb(35 45 75 / 0.05)" }} content={<ChartTooltip unit="min MAE" />} />
-        {MODEL_SERIES.map((s) => (
-          <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} radius={[4, 4, 0, 0]} maxBarSize={22} />
-        ))}
-      </BarChart>
-    </ResponsiveContainer>
   );
 }
 

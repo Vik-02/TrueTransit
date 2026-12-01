@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, BrainCircuit, Calculator, ChevronDown, Clock3, Coffee, MessageSquareWarning, TrafficCone } from "lucide-react";
+import { AlertTriangle, BrainCircuit, Calculator, ChevronDown, Clock3, Coffee, History, MessageSquareWarning, TrafficCone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { route } from "@/lib/route";
 import type { CorrectedEta } from "@/ai/etaEngine";
@@ -9,11 +9,11 @@ import { congestionLabel, formatAgo, formatClock, formatRange } from "@/lib/form
 import { ConfidenceMeter } from "@/components/bits";
 
 /**
- * UTS stop details view (Issue #3): AI-corrected arrivals for one stop, with live
+ * UTS stop details view (Issue #3): arrivals for one stop from recorded trip history, with live
  * countdowns and status badges ("Driver Break Active", "Delayed +6m", "On time").
  *
  * Countdowns tick locally every second between data updates, at `clockRate` service
- * seconds per real second (the simulation speed; 0 when paused), and reset whenever
+ * seconds per real second (0 = frozen), and reset whenever
  * new ETAs arrive.
  */
 
@@ -52,7 +52,6 @@ export interface StopDetailsViewProps {
   vehicleLabels?: Record<string, string>;
   /** Vehicles flagged with a possible extended stop (from detection). */
   extendedVehicleIds?: string[];
-  dataSource?: "simulated" | "live";
 }
 
 export function StopDetailsView({
@@ -62,7 +61,6 @@ export function StopDetailsView({
   clockRate = 1,
   vehicleLabels = {},
   extendedVehicleIds = [],
-  dataSource = "simulated",
 }: StopDetailsViewProps) {
   const stop = route.stops[stopIndex];
   const elapsed = useElapsed(etas, clockRate);
@@ -72,24 +70,16 @@ export function StopDetailsView({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <h3 className="text-[15px] font-semibold text-navy">{stop.name}</h3>
-        <span
-          className={cn(
-            "inline-flex h-5 items-center gap-1 rounded-full border px-1.5 text-[10px] font-medium",
-            dataSource === "live" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-border bg-muted text-muted-foreground",
-          )}
-        >
-          {dataSource === "live" && <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />}
-          {dataSource === "live" ? "Live TransLoc feed" : "Simulated shuttles"}
+        <span className="inline-flex h-5 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-800">
+          <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
+          Live TransLoc feed
         </span>
       </div>
 
       {sorted.length === 0 ? (
-        <div className="space-y-2" aria-busy="true">
-          <p className="text-sm text-muted-foreground">Waiting for the first GPS updates…</p>
-          {[0, 1].map((i) => (
-            <div key={i} className="h-20 animate-pulse rounded-xl bg-muted" />
-          ))}
-        </div>
+        <p className="rounded-xl border border-dashed bg-white px-3.5 py-4 text-[13px] text-muted-foreground">
+          No Gold Line bus is reporting a position right now.
+        </p>
       ) : (
         <ol className="space-y-2" aria-label={`Arrivals at ${stop.name}`}>
           {sorted.map((p, i) => (
@@ -159,7 +149,7 @@ function ArrivalCard({
 }) {
   const [open, setOpen] = useState(false);
   const countdown = formatCountdown(remainingSec);
-  const contextMin = p.contextEffectSec !== null ? p.contextEffectSec / 60 : null;
+  const correctionMin = p.learnedSec !== null ? (p.learnedSec - p.typicalSec) / 60 : null;
   const brk = p.driverBreak;
   const breakNote = p.boarding
     ? null
@@ -257,7 +247,7 @@ function ArrivalCard({
           {p.reportsMatched > 0 && (
             <div className="flex items-center gap-1.5 text-foreground/80">
               <MessageSquareWarning className="size-3.5 shrink-0 text-sky-700" />
-              {p.reportsMatched} recent rider {p.reportsMatched === 1 ? "report" : "reports"} factored into this estimate
+              {p.reportsMatched} recent rider {p.reportsMatched === 1 ? "report" : "reports"} on this trip
             </div>
           )}
         </div>
@@ -269,19 +259,27 @@ function ArrivalCard({
         aria-expanded={open}
         className="flex w-full items-center gap-1.5 border-t px-3.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-navy focus-visible:bg-muted/50 focus-visible:outline-none"
       >
-        {p.method === "neural-net" ? (
+        {p.method === "learned" ? (
           <>
             <BrainCircuit className="size-3.5 text-orange" />
             <span>
-              <span className="font-medium text-navy">AI-corrected ETA</span>
+              <span className="font-medium text-navy">Learned ETA</span>
               {p.breakCompensationSec > 0 && <span> · incl. {Math.round(p.breakCompensationSec / 60)} min driver break</span>}
-              {contextMin !== null && Math.abs(contextMin) >= 0.1 && (
+              {correctionMin !== null && Math.abs(correctionMin) >= 0.1 && (
                 <span>
                   {" "}
-                  · context {contextMin > 0 ? "+" : "−"}
-                  {Math.abs(contextMin).toFixed(1)} min
+                  · {correctionMin > 0 ? "+" : "−"}
+                  {Math.abs(correctionMin).toFixed(1)} min vs history
                 </span>
               )}
+            </span>
+          </>
+        ) : p.method === "historical" ? (
+          <>
+            <History className="size-3.5 text-orange" />
+            <span>
+              <span className="font-medium text-navy">Historical ETA</span>
+              {p.breakCompensationSec > 0 && <span> · incl. {Math.round(p.breakCompensationSec / 60)} min driver break</span>}
             </span>
           </>
         ) : (
@@ -302,10 +300,10 @@ function ArrivalCard({
 function ModelBreakdown({ p }: { p: CorrectedEta }) {
   const m = (s: number | null) => (s === null ? "—" : `${(s / 60).toFixed(1)} min`);
   const rows: [string, string, boolean][] = [
-    ["Neural net (with context)", m(p.nnContextSec), p.method === "neural-net"],
-    ["Neural net (no context)", m(p.nnNoContextSec), false],
+    ["Learned (history + correction)", m(p.learnedSec), p.method === "learned"],
+    ["Historical (recorded trips + breaks)", m(p.typicalSec), p.method === "historical"],
+    ["Published schedule (GTFS) + breaks", m(p.scheduleSec), false],
     ["Speed–distance baseline", m(p.baselineSec), p.method === "baseline-fallback"],
-    ["Typical (historical avg. + breaks)", m(p.typicalSec), false],
     ["Driver break time included", m(p.breakCompensationSec), false],
   ];
   return (
@@ -328,8 +326,8 @@ function ModelBreakdown({ p }: { p: CorrectedEta }) {
         <span className="text-right text-foreground/80">{congestionLabel(p.trafficAhead)}</span>
       </div>
       <p className="mt-2.5 leading-relaxed text-muted-foreground">
-        Model trained on synthetic simulated trips, not real UTS history. Range is the 10th–90th percentile error from
-        held-out simulated runs.
+        Times come from recorded Gold Line trips (starting from UVA&apos;s published schedule), updated continuously
+        while the server runs. Range is the 10th–90th percentile error on the most recent recorded arrivals.
       </p>
     </div>
   );
@@ -338,7 +336,7 @@ function ModelBreakdown({ p }: { p: CorrectedEta }) {
 export interface StopListProps {
   /** AI-corrected ETAs per stop index. */
   etasByStop: CorrectedEta[][];
-  selectedStop: number;
+  selectedStop: number | null;
   onSelectStop: (stopIndex: number) => void;
 }
 

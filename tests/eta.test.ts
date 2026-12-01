@@ -1,15 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { route } from "@/lib/route";
 import type { ContextState } from "@/lib/context";
 import { Rng } from "@/lib/sim/rng";
 import { SimEngine } from "@/lib/sim/engine";
 import { observe, type VehicleObservation } from "@/ai/eta/observation";
 import { baselineEtaSec } from "@/ai/eta/baseline";
-import { buildFeatures, CONTEXT_FEATURES, CORE_FEATURES } from "@/ai/eta/features";
-import { batchGradients, initLayers, trainMlp, DEFAULT_TRAIN_OPTIONS } from "@/ai/eta/trainer";
-import { forward } from "@/ai/eta/mlp";
-import { CONTEXT_MODEL, NO_CONTEXT_MODEL, predictArrival } from "@/ai/eta/predictor";
-import { drawScenario, simulateRun } from "@/ai/eta/dataset";
+import { buildFeatures, CONTEXT_FEATURES, CORE_FEATURES, LEARNED_FEATURES } from "@/ai/eta/features";
+import { batchGradients, initLayers, trainMlp, trainMlpAsync, DEFAULT_TRAIN_OPTIONS } from "@/ai/eta/trainer";
+import { forward, type EtaModelFile } from "@/ai/eta/mlp";
+import { predictArrival } from "@/ai/eta/predictor";
+import { getActiveModel, resetActiveModel, setActiveModel } from "@/ai/eta/active-model";
+import { SCHEDULE_PRIOR, scheduleOnlyTable } from "@/ai/history/segment-table";
 import { makeReport } from "@/lib/reports";
 
 const ctx = (over: Partial<{ boost: number; rain: number; event: boolean }> = {}): ContextState => ({
@@ -117,12 +118,16 @@ describe("neural network", () => {
     expect(mae).toBeLessThan(0.15);
   });
 
-  it("ships trained weights with the expected feature sets", () => {
-    expect(CONTEXT_MODEL).not.toBeNull();
-    expect(NO_CONTEXT_MODEL).not.toBeNull();
-    expect(CONTEXT_MODEL!.features).toEqual([...CORE_FEATURES, ...CONTEXT_FEATURES]);
-    expect(NO_CONTEXT_MODEL!.features).toEqual([...CORE_FEATURES]);
-    expect(CONTEXT_MODEL!.training.synthetic).toBe(true);
+  it("trains asynchronously and can continue from existing weights", async () => {
+    const rng = new Rng(5);
+    const X = Array.from({ length: 300 }, () => [rng.uniform(-1, 1), rng.uniform(-1, 1)]);
+    const y = X.map(([a, b]) => 2 * a - b);
+    const opts = { ...DEFAULT_TRAIN_OPTIONS, epochs: 20, patience: 20, hidden: [8], batchSize: 16 };
+    const first = await trainMlpAsync(X.slice(0, 250), y.slice(0, 250), X.slice(250), y.slice(250), opts);
+    const mae = (L: typeof first.layers) => X.slice(250).reduce((s, x, i) => s + Math.abs(forward(L, x)[0] - y[250 + i]), 0) / 50;
+    const warm = await trainMlpAsync(X.slice(0, 250), y.slice(0, 250), X.slice(250), y.slice(250), { ...opts, epochs: 5 }, first.layers);
+    // A warm start never ends worse than where it started (best-on-validation is kept).
+    expect(mae(warm.layers)).toBeLessThanOrEqual(mae(first.layers) + 1e-9);
   });
 });
 
@@ -130,87 +135,105 @@ describe("ETA prediction", () => {
   const target = 15;
   const s = route.wrap(route.stops[target].distanceAlongM - 2500);
   const base = { obs: obsAt(s), targetStop: target, now: 8 * 3600 + 600, weekend: false, reports: [] };
+  afterEach(() => resetActiveModel());
 
-  it("displays the neural-network output, not the baseline", () => {
-    const p = predictArrival({ ...base, ctx: ctx() }, { useNeuralNet: true });
-    expect(p.method).toBe("neural-net");
-    expect(p.etaSec).toBe(p.nnContextSec);
-    expect(p.etaSec).not.toBeCloseTo(p.baselineSec, 0);
+  /** A tiny "learned" model whose correction is a fixed number of minutes. */
+  const constantModel = (minutes: number): EtaModelFile => ({
+    name: "test",
+    version: 3,
+    target: "residual-typical",
+    includeContext: true,
+    features: [...LEARNED_FEATURES],
+    featureMean: LEARNED_FEATURES.map(() => 0),
+    featureStd: LEARNED_FEATURES.map(() => 1),
+    targetScale: 1,
+    layers: [{ inSize: LEARNED_FEATURES.length, outSize: 1, W: LEARNED_FEATURES.map(() => 0), b: [minutes], activation: "linear" }],
+    calibration: [],
+    training: { dataset: "test", trainSamples: 0, valSamples: 0, epochs: 0, trainedAt: new Date(0).toISOString(), warmStart: false, seed: 0 },
   });
 
-  it("falls back to the baseline when the network is disabled", () => {
-    const p = predictArrival({ ...base, ctx: ctx() }, { useNeuralNet: false });
-    expect(p.method).toBe("baseline-fallback");
-    expect(p.fallbackReason).toBeTruthy();
-    expect(p.etaSec).toBeCloseTo(baselineEtaSec(base.obs, target), 5);
+  it("starts from the published GTFS schedule before any trips are recorded", () => {
+    const p = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: true });
+    expect(p.method).toBe("historical");
+    expect(p.etaSec).toBeCloseTo(p.typicalSec, 5);
+    expect(p.typicalSec).toBeCloseTo(p.scheduleSec, 5);
+    expect(p.confidenceReasons.join(" ")).toMatch(/published schedule/);
+    // Sum of the scheduled segments between here and the stop (no driver break on this stretch).
+    expect(p.layover.ahead).toHaveLength(0);
+    expect(p.typicalSec).toBeGreaterThan(60);
   });
 
-  it("raises the ETA when traffic congestion increases", () => {
-    const calm = predictArrival({ ...base, ctx: ctx() }, { useNeuralNet: true });
-    const jam = predictArrival({ ...base, ctx: ctx({ boost: 0.55 }) }, { useNeuralNet: true });
-    expect(jam.etaSec).toBeGreaterThan(calm.etaSec + 30);
-    expect(jam.contextEffectSec!).toBeGreaterThan(calm.contextEffectSec!);
+  it("uses recorded segment times for the hour once they exist", () => {
+    const table = scheduleOnlyTable();
+    const slower = SCHEDULE_PRIOR.meanSec.map((x) => x * 1.5);
+    table.byHour["8"] = { meanSec: slower, weight: slower.map(() => 10) };
+    table.recorded.segments = 100;
+    setActiveModel({ version: 1, table, residual: null, calibration: null, metrics: null });
+    const p = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: true });
+    expect(p.typicalSec).toBeCloseTo(p.scheduleSec * 1.5, 0);
+    // Other hours keep the overall (here: schedule) times.
+    const evening = predictArrival({ ...base, now: 17 * 3600, ctx: ctx() }, { useLearnedModel: true });
+    expect(evening.typicalSec).toBeCloseTo(evening.scheduleSec, 5);
   });
 
-  it("passes precipitation into contextual features and compares dry and wet predictions", () => {
-    const dryContext = ctx({ rain: 0 });
-    const wetContext = ctx({ rain: 2 });
-    const dryFeatures = buildFeatures({ ...base, ctx: dryContext }, true);
-    const wetFeatures = buildFeatures({ ...base, ctx: wetContext }, true);
+  it("adds the learned correction only when a learned model is installed and enabled", () => {
+    setActiveModel({ version: 2, table: scheduleOnlyTable(), residual: constantModel(1.5), calibration: null, metrics: null });
+    const learned = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: true });
+    expect(learned.method).toBe("learned");
+    expect(learned.etaSec).toBeCloseTo(learned.typicalSec + 90, 5);
+    expect(learned.learnedSec).toBeCloseTo(learned.etaSec, 5);
+    const off = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: false });
+    expect(off.method).toBe("historical");
+    expect(off.learnedSec).toBeNull();
+  });
+
+  it("rejects a malformed model from the server and keeps the current one", () => {
+    expect(setActiveModel({ version: 9, table: { overall: { meanSec: [1, 2] } } })).toBe(false);
+    expect(getActiveModel().version).toBe(0);
+    const bad = { ...constantModel(1), layers: [{ inSize: 3, outSize: 1, W: [0], b: [0], activation: "linear" }] };
+    expect(setActiveModel({ version: 3, table: scheduleOnlyTable(), residual: bad, calibration: null, metrics: null })).toBe(true);
+    expect(getActiveModel().residual).toBeNull();
+  });
+
+  it("passes traffic and precipitation into the learned model's inputs", () => {
     const precipitationIndex = CORE_FEATURES.length + CONTEXT_FEATURES.indexOf("precipitation");
-
-    expect(dryFeatures[precipitationIndex]).toBe(0);
-    expect(wetFeatures[precipitationIndex]).toBeCloseTo(Math.log1p(2), 10);
-
-    const dryPrediction = predictArrival({ ...base, ctx: dryContext }, { useNeuralNet: true });
-    const wetPrediction = predictArrival({ ...base, ctx: wetContext }, { useNeuralNet: true });
-
-    expect(dryPrediction.method).toBe("neural-net");
-    expect(wetPrediction.method).toBe("neural-net");
-    expect(Number.isFinite(dryPrediction.etaSec)).toBe(true);
-    expect(Number.isFinite(wetPrediction.etaSec)).toBe(true);
-    expect(wetPrediction.etaSec).not.toBeCloseTo(dryPrediction.etaSec, 6);
+    const trafficIndex = CORE_FEATURES.length + CONTEXT_FEATURES.indexOf("trafficAhead");
+    const dry = buildFeatures({ ...base, ctx: ctx({ rain: 0 }) });
+    const wet = buildFeatures({ ...base, ctx: ctx({ rain: 2 }) });
+    expect(dry).toHaveLength(LEARNED_FEATURES.length);
+    expect(dry[precipitationIndex]).toBe(0);
+    expect(wet[precipitationIndex]).toBeCloseTo(Math.log1p(2), 10);
+    const jam = buildFeatures({ ...base, ctx: ctx({ boost: 0.5 }) });
+    expect(jam[trafficIndex]).toBeGreaterThan(dry[trafficIndex]);
   });
 
-  it("raises the ETA when the bus has been held at a stop much longer than normal", () => {
-    const at = route.stops[12].distanceAlongM;
-    // Realistic inputs: a bus that just stopped still shows recent movement; a held bus does not.
-    const dwell = (sec: number) =>
-      predictArrival(
-        { ...base, ctx: ctx(), obs: { ...obsAt(at, 0), avgSpeed60: sec < 60 ? 3.5 : 0, stationarySec: sec, stationaryStop: 12 } },
-        { useNeuralNet: true },
-      ).etaSec;
-    expect(dwell(180)).toBeGreaterThan(dwell(20) + 60);
+  it("falls back to the speed–distance formula only if history can't be computed", () => {
+    const p = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: true });
+    expect(p.baselineSec).toBeCloseTo(baselineEtaSec(base.obs, target), 5);
+    expect(p.method).not.toBe("baseline-fallback");
   });
 
-  it("uses rider reports as a model input", () => {
+  it("notes rider reports on the trip without changing the ETA", () => {
     const report = makeReport({ category: "delayed", stopIndex: target, vehicleId: null, description: "", simT: base.now - 60, sessionId: "x" });
-    const without = buildFeatures({ ...base, ctx: ctx() }, true);
-    const withR = buildFeatures({ ...base, ctx: ctx(), reports: [report] }, true);
-    expect(withR.at(-1)).toBeGreaterThan(without.at(-1)!);
-    const p = predictArrival({ ...base, ctx: ctx(), reports: [report] }, { useNeuralNet: true });
-    expect(p.reportsMatched).toBe(1);
+    const without = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: true });
+    const withR = predictArrival({ ...base, ctx: ctx(), reports: [report] }, { useLearnedModel: true });
+    expect(withR.reportsMatched).toBe(1);
+    expect(withR.etaSec).toBe(without.etaSec);
   });
 
-  it("gives an uncertainty range containing the estimate", () => {
-    const p = predictArrival({ ...base, ctx: ctx() }, { useNeuralNet: true });
+  it("gives an uncertainty range containing the estimate, from held-out errors when available", () => {
+    const p = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: true });
     expect(p.lowSec).toBeLessThanOrEqual(p.etaSec);
     expect(p.highSec).toBeGreaterThan(p.etaSec);
+    setActiveModel({ version: 1, table: scheduleOnlyTable(), residual: null, calibration: [{ maxMin: 999, q10: -1, q90: 2, mae: 1, n: 100 }], metrics: null });
+    const c = predictArrival({ ...base, ctx: ctx() }, { useLearnedModel: true });
+    expect(c.lowSec).toBeCloseTo(c.etaSec - 60, 5);
+    expect(c.highSec).toBeCloseTo(c.etaSec + 120, 5);
   });
 });
 
-describe("synthetic dataset", () => {
-  it("is reproducible and labels every sample with a non-negative arrival time", () => {
-    const a = simulateRun(drawScenario(3, 1743));
-    const b = simulateRun(drawScenario(3, 1743));
-    expect(a.samples.length).toBeGreaterThan(500);
-    expect(a.samples.length).toBe(b.samples.length);
-    expect(a.samples[100].actualSec).toBe(b.samples[100].actualSec);
-    expect(a.samples.every((s) => s.actualSec >= 0)).toBe(true);
-    expect(new Set(a.samples.map((s) => s.runId))).toEqual(new Set([3]));
-  });
-
-  it("observations come from GPS fixes only", () => {
+describe("GPS observations", () => {
+  it("come from GPS fixes only", () => {
     const e = new SimEngine({ seed: 5 }, ctx());
     const v = e.vehicles[0];
     const o = observe(v.id, v.fixes, e.t)!;

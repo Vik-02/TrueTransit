@@ -3,13 +3,23 @@ import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { route } from "@/lib/route";
-import { SimController } from "@/lib/sim/controller";
+import rideSystems from "./fixtures/ridesystems-vehicles.json";
+import { parseRideSystemsVehicles } from "@/services/translocPoller";
+import { LiveController } from "@/lib/live/controller";
+
+/** A snapshot with the two live Gold Line buses from the fixture. */
+function liveSnapshot() {
+  const fixes = parseRideSystemsVehicles(rideSystems, { routeIds: ["67"] });
+  const live = new LiveController(() => Math.max(...fixes.map((f) => f.timestamp)) + 2000);
+  live.ingest({ configured: true, status: "live", stale: false, vehicles: fixes });
+  return live.getSnapshot();
+}
 import { ReportDialog } from "@/components/dashboard/report-dialog";
 
 describe("ReportDialog selectors", () => {
   it("allows choosing a stop and shuttle from dropdowns above the dialog", async () => {
     const user = userEvent.setup();
-    const sim = new SimController().getSnapshot();
+    const sim = liveSnapshot();
 
     render(<ReportDialog sim={sim} selectedStop={0} />);
     await user.click(screen.getByRole("button", { name: /Report an issue/i }));
@@ -37,7 +47,7 @@ describe("ReportDialog selectors", () => {
 
   it("raises the select positioner above the report dialog stacking layer", async () => {
     const user = userEvent.setup();
-    const sim = new SimController().getSnapshot();
+    const sim = liveSnapshot();
 
     render(<ReportDialog sim={sim} selectedStop={0} />);
     await user.click(screen.getByRole("button", { name: /Report an issue/i }));

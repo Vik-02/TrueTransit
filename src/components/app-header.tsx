@@ -4,18 +4,29 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BarChart3, Map as MapIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useSim } from "@/lib/sim/store";
+import { useLive } from "@/lib/live/store";
 import { formatClock, shortDay } from "@/lib/format";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { GOLD_LINE_ID, type LineSummary } from "@/lib/lines";
+import { ALL_LINES_ID, setSelectedLine, useLineCatalog, useSelectedLine } from "@/lib/line-selection";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-const ROUTES = [
-  { value: "gold", label: "Gold Line", color: "var(--gold-line)", enabled: true },
-  { value: "green", label: "Green Line", color: "#2f8f4e", enabled: false },
-  { value: "orange", label: "Orange Line", color: "#e57200", enabled: false },
-  { value: "silver", label: "Silver Line", color: "#9aa3b2", enabled: false },
-  { value: "purple", label: "Purple Line", color: "#6d4fb3", enabled: false },
+/** Shown until /api/lines answers, so the picker is never empty. */
+const FALLBACK_LINES: LineSummary[] = [
+  { id: GOLD_LINE_ID, agency: "uts", sourceRouteId: "67", name: "Gold Line", color: "#ffdd00" },
 ];
+
+const BADGE = {
+  live: { box: "border-emerald-200 bg-emerald-50 text-emerald-800", dot: "bg-emerald-500" },
+  demo: { box: "border-amber-200 bg-amber-50 text-amber-800", dot: "bg-amber-500" },
+  error: { box: "border-red-200 bg-red-50 text-red-800", dot: "bg-red-500" },
+  neutral: { box: "border-slate-200 bg-slate-50 text-slate-700", dot: "bg-slate-400" },
+};
+
+const ALL_LINES: LineSummary = { id: ALL_LINES_ID, agency: "uts", sourceRouteId: "", name: "All lines", color: "#232d4b" };
+const ALL_LINES_SWATCH = "conic-gradient(#ffdd00 0 25%, #0c8103 0 50%, #ff7300 0 75%, #752b8f 0)";
+
+const lineLabel = (l: LineSummary) => (l.variant ? `${l.name} · ${l.variant}` : l.name);
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -36,14 +47,65 @@ const NAV = [
 
 export function AppHeader() {
   const pathname = usePathname();
-  const sim = useSim();
+  const sim = useLive();
+  const catalog = useLineCatalog();
+  const lineId = useSelectedLine();
+  const lines = catalog?.lines ?? FALLBACK_LINES;
+  const isAll = lineId === ALL_LINES_ID;
+  const current = isAll ? ALL_LINES : lines.find((l) => l.id === lineId);
+  const isGold = lineId === GOLD_LINE_ID;
+  const groups = [
+    { label: "UVA UTS · on TransLoc", items: lines.filter((l) => l.agency === "uts") },
+    { label: "CAT · routes serving UVA", items: lines.filter((l) => l.agency === "cat") },
+  ].filter((g) => g.items.length);
+  const badge = isAll
+    ? sim?.feed.connection === "error"
+      ? {
+          tone: "error" as const,
+          label: "Feed offline",
+          tip: `Can't reach the live bus feed: ${sim.feed.lastError ?? "unknown error"}. Retrying in the background. CAT timetables still work.`,
+        }
+      : {
+          tone: "live" as const,
+          label: "Live data",
+          tip: "UVA buses are live from TransLoc (Gold Line ETAs from TrueTransit's model). CAT times are the published timetable.",
+        }
+    : !isGold
+    ? current?.agency === "cat"
+      ? {
+          tone: "neutral" as const,
+          label: "Timetable",
+          tip: "CAT arrival times are the published CAT schedule (static GTFS). CAT has no public live feed TrueTransit can read, so delays are not shown.",
+        }
+      : {
+          tone: "live" as const,
+          label: "TransLoc data",
+          tip: "Bus positions and arrival estimates come from the unofficial RideSystems feed behind UVA's public TransLoc tracker. TrueTransit's own ETA model covers the Gold Line only.",
+        }
+    : sim?.feed.connection === "live"
+      ? {
+          tone: "live" as const,
+          label: "Live data",
+          tip: "Bus positions come from the unofficial RideSystems feed behind UVA's public tracker. Arrival times are TrueTransit's model, trained on simulated trips, not official UTS predictions.",
+        }
+      : sim?.feed.connection === "error"
+        ? {
+            tone: "error" as const,
+            label: "Feed offline",
+            tip: `Can't reach the live bus feed: ${sim.feed.lastError ?? "unknown error"}. Retrying in the background.`,
+          }
+        : {
+            tone: "demo" as const,
+            label: sim?.feed.connection === "reconnecting" ? "Reconnecting…" : "Connecting…",
+            tip: "Waiting for the live bus feed. TrueTransit retries every few seconds.",
+          };
 
   return (
     <header className="sticky top-0 z-[1100] flex h-14 shrink-0 items-center gap-3 border-b bg-white/95 px-3 backdrop-blur sm:gap-4 sm:px-5">
       <Link href="/" className="flex items-center gap-2.5 rounded-md focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none">
         <Logo className="size-8" />
         <div className="leading-tight">
-          <div className="text-[15px] font-semibold tracking-tight text-navy">TrueTransit</div>
+          <div className="hidden text-[15px] font-semibold tracking-tight text-navy min-[420px]:block">TrueTransit</div>
           <div className="hidden text-[11px] text-muted-foreground sm:block">University of Virginia</div>
         </div>
       </Link>
@@ -51,25 +113,50 @@ export function AppHeader() {
       <div className="hidden h-6 w-px bg-border md:block" />
 
       <Select
-        value="gold"
-        items={ROUTES.map((r) => ({ value: r.value, label: r.label }))}
-        onValueChange={() => {}}
+        value={lineId}
+        items={[ALL_LINES, ...lines, ...(current ? [] : [{ id: lineId, name: "Loading…" } as LineSummary])].map((l) => ({ value: l.id, label: lineLabel(l) }))}
+        onValueChange={(v) => v !== null && setSelectedLine(String(v))}
       >
-        <SelectTrigger size="sm" aria-label="Route" className="hidden min-w-36 bg-white md:flex">
-          <span className="size-2.5 rounded-full bg-gold-line" aria-hidden />
-          <SelectValue />
+        <SelectTrigger size="sm" aria-label="Line" className="max-w-44 min-w-28 shrink bg-white sm:max-w-72">
+          <span
+            className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10"
+            style={{ background: isAll ? ALL_LINES_SWATCH : (current?.color ?? "#cbd5e1") }}
+            aria-hidden
+          />
+          <span className="min-w-0 truncate">
+            {current?.name ?? "Loading…"}
+            {current?.variant && <span className="hidden text-muted-foreground lg:inline"> · {current.variant}</span>}
+          </span>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent className="max-h-[70dvh] min-w-64">
           <SelectGroup>
-            <SelectLabel>UTS routes</SelectLabel>
-            {ROUTES.map((r) => (
-              <SelectItem key={r.value} value={r.value} disabled={!r.enabled}>
-                <span className="size-2.5 rounded-full" style={{ background: r.color }} aria-hidden />
-                {r.label}
-                {!r.enabled && <span className="ml-auto pl-3 text-[11px] text-muted-foreground">Not in demo</span>}
-              </SelectItem>
-            ))}
+            <SelectItem value={ALL_LINES_ID}>
+              <span className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10" style={{ background: ALL_LINES_SWATCH }} aria-hidden />
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="font-medium">All lines</span>
+                <span className="text-[11px] text-muted-foreground">Every stop · trip planner</span>
+              </span>
+            </SelectItem>
           </SelectGroup>
+          {groups.map((g) => (
+            <SelectGroup key={g.label}>
+              <SelectLabel>{g.label}</SelectLabel>
+              {g.items.map((l) => (
+                <SelectItem key={l.id} value={l.id}>
+                  <span className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10" style={{ background: l.color }} aria-hidden />
+                  <span className="flex min-w-0 flex-col leading-tight">
+                    <span>{l.name}</span>
+                    {(l.variant || l.id === GOLD_LINE_ID) && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {l.variant}
+                        {l.id === GOLD_LINE_ID && <span className="font-medium text-orange-600">{l.variant ? " · " : ""}TrueTransit ETAs</span>}
+                      </span>
+                    )}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          ))}
         </SelectContent>
       </Select>
 
@@ -100,28 +187,25 @@ export function AppHeader() {
             render={
               <button
                 type="button"
-                className={
-                  sim?.mode === "live"
-                    ? "flex h-7 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-800 focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none"
-                    : "flex h-7 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 text-xs font-medium text-amber-800 focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none"
-                }
+                className={cn(
+                  "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none",
+                  BADGE[badge.tone].box,
+                )}
               />
             }
           >
-            <span className={sim?.mode === "live" ? "size-1.5 rounded-full bg-emerald-500" : "size-1.5 rounded-full bg-amber-500"} aria-hidden />
-            {sim?.mode === "live" ? "Live data" : "Demo data"}
+            <span className={cn("size-1.5 rounded-full", BADGE[badge.tone].dot)} aria-hidden />
+            {badge.label}
           </TooltipTrigger>
           <TooltipContent side="bottom" className="max-w-64 text-left leading-snug">
-            {sim?.mode === "live"
-              ? "Bus positions come from the unofficial RideSystems feed behind UVA's public tracker. Arrival times are TrueTransit's model, trained on simulated trips, not official UTS predictions."
-              : "Shuttle positions and arrivals are simulated: no Gold Line bus is reporting on a configured live feed."}
+            {badge.tip}
           </TooltipContent>
         </Tooltip>
-        <div className="hidden items-baseline gap-1.5 tabular-nums sm:flex" aria-live="off">
+        <div className={cn("hidden items-baseline gap-1.5 tabular-nums", isGold && "sm:flex")} aria-live="off">
           {sim ? (
             <>
               <span className="text-[11px] font-medium text-muted-foreground uppercase">
-                {sim.mode === "live" ? "Live" : "Sim"} · {shortDay(sim.dayOfWeek)}
+                {shortDay(sim.dayOfWeek)}
               </span>
               <span className="text-sm font-semibold text-navy">{formatClock(sim.t)}</span>
             </>

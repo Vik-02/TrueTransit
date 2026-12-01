@@ -20,6 +20,9 @@
 # production
 /build
 
+# recorded Gold Line history (TRUETRANSIT_DATA_DIR default)
+/data/history/
+
 # misc
 .DS_Store
 *.pem

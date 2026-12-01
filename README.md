@@ -1,8 +1,8 @@
-# TrueTransit: UVA Gold Line MVP
+# TrueTransit: live UVA buses
 
-TrueTransit is a shuttle-tracking web app for University of Virginia students. It shows the UTS **Gold Line** on an interactive map, simulated shuttles moving along the real route, and arrival predictions from a **small neural network** that uses contextual inputs (traffic, weather, campus events, rider reports) and GPS stop-pattern features.
+TrueTransit is a bus-tracking web app for University of Virginia students. Pick any line from the header: **every UTS route currently on UVA's TransLoc map** (Gold, Green, Orange, Silver, Night Pilot, Purple, lot shuttles…) plus the **CAT routes that serve Grounds or UVA Health** (4, 5, 6, 7, 8, 9 and the Trolley). The **Gold Line** also gets arrival predictions built from **recorded departure and arrival times**: the server logs when every Gold Line bus really reaches and leaves each stop, and keeps retraining the prediction model from that history while it runs.
 
-> **Demo build.** Shuttle positions are a deterministic simulation; no live UTS vehicle feed is connected, and the UI never labels simulated data as live. The ETA model is trained and evaluated on **synthetic** simulated trips, not real UVA shuttle history.
+> **Live data only.** Bus positions come from the unofficial feed behind UVA's public TransLoc map; nothing on the map is simulated. Gold Line ETAs start from UVA's published GTFS schedule and move to recorded trip times as the server collects them (see [ETA prediction](#eta-prediction-from-recorded-history)). No public archive of UVA arrival history exists, so the app builds its own.
 
 ---
 
@@ -17,7 +17,7 @@ npm run dev          # http://localhost:3000
 
 No API keys are needed. Optional keys are described in [Environment variables](#environment-variables).
 
-**Live buses (on by default).** The app reads real Gold Line positions from UVA's public live map feed with no setup. Outside service hours, or if the feed is down, it falls back to labelled simulated shuttles. To force the simulation (e.g. for a repeatable demo), put `TRANSLOC_VEHICLES_URL=off` in `.env.local`.
+**Live buses (on by default).** The app reads real bus positions from UVA's public live map feed with no setup. If the feed drops, the map says *Reconnecting…* and retries every 3 s (the last known positions stay up to 3 minutes). After about 30 s of failures it shows *Can't reach the live bus feed* and keeps retrying every 30 s in the background, and immediately when the browser comes back online. `TRANSLOC_VEHICLES_URL=off` turns live data off (the app then says so; there is no simulated fallback).
 
 This is the **unofficial, undocumented** RideSystems feed behind UVA's public live map (uva.transloc.com). It has no published API or terms for third-party use, can change or stop without notice, and is used here at one request per 5 s per server. For anything beyond a class demo, ask UVA Parking & Transportation for official access. Route 67 is the Gold Line (it matches GTFS route `TL-67`; route 59 in the same feed is the Night Pilot). Arrival times are always TrueTransit's model, not official UTS predictions.
 
@@ -25,12 +25,9 @@ This is the **unofficial, undocumented** RideSystems feed behind UVA's public li
 |---|---|
 | `npm run dev` | Development server |
 | `npm run build && npm start` | Production build + server |
-| `npm test` | Unit tests (route data, simulation, backprop gradient check, ETA behaviour, detection, reports) |
-| `npm run train` | Regenerate synthetic data, train both networks, write weights + `src/data/evaluation.json` (~3 min) |
-| `npm run train:quick` | Small smoke-test training run (~5 s). **Overwrites the shipped weights with weaker ones**, so re-run `npm run train` afterwards |
-| `npm run evaluate` | Score the *saved* weights on unseen synthetic runs and on each demo scenario → `src/data/demo-scenarios.json` |
-| `npm run evaluate:heldout` | Score the ETA engine on freshly simulated runs (unseen seeds) |
-| `npm run import:gtfs` | Download UVA's static GTFS feed and refresh the Gold Line shape, stops and service hours (then `npm run train`) |
+| `npm test` | Unit tests (route data, stop arrival detection, history table, collector, continuous learner, backprop gradient check, ETA behaviour, detection, reports) |
+| `npm run import:lines` | Refresh the line catalog snapshot (TransLoc's route list) and the CAT lines + timetable from CAT's GTFS |
+| `npm run import:gtfs` | Download UVA's static GTFS feed and refresh the Gold Line shape, stops, service hours and scheduled stop-to-stop times (`src/data/gold-segment-prior.json`) |
 | `npm run coverage` | Tests plus a v8 coverage report for the Alpha modules (`coverage/`) |
 | `npm run lint` | ESLint |
 
@@ -40,17 +37,21 @@ This is the **unofficial, undocumented** RideSystems feed behind UVA's public li
 
 **Map (`/`)**
 - Leaflet + OpenStreetMap map of the Gold Line with the 28 official stops (including the current Scott Stadium detour), direction chevrons, driver break points, zoom and fit-to-route controls, and a legend.
-- **Map source switch:** *TrueTransit (simulated)* or *Official live (TransLoc)*, which embeds the public UTS tracker page unmodified. Its buses are real; TrueTransit predictions are not applied to it.
-- The simulation **starts at the current date and time in Charlottesville** (America/New_York), so the clock, weekday traffic patterns, driver-break quarter-hour marks and every ETA follow from "now". At 1× it keeps pace with real time while the tab is open; *Reset* restarts it from the current time. (The Analytics demo scenarios still use a fixed Tuesday 8:05 AM start so their scores are reproducible.)
-- Four simulated shuttles (TransLoc showed four on the Gold Line on 2026-11-03) move smoothly along the route geometry (never teleporting), with acceleration, braking, stop dwell, **driver breaks** at the Barracks Road Shopping Center (McDonald's) stop and Hereford Dr @ Runk Dining Hall, and occasional GPS dropouts.
-- **Stop details view** (`src/components/StopDetailsView.tsx`): select a stop (dropdown, map, or the *All stops · next bus* list) to see each shuttle's AI-corrected ETA as a live countdown, with status badges (**Driver Break Active**, **Delayed +Nm**, On time, Boarding), clock time, 10–90% range, confidence, stops away, GPS age, and notes (break point and expected departure, traffic, rider reports). Expand a card to see the neural-net, no-context-net, baseline, historical estimates and the break time included.
-- **Live mode** (`src/services/translocPoller.ts`, `/api/vehicles`): by default the server polls the vehicle feed every 5 s (cached, with timeouts and backoff) and the app switches to **real Gold Line buses**: the map, countdowns and badges come from their GPS positions through the same ETA engine, and the header shows *Live data*. If no Gold Line bus has reported in the last 3 minutes (or the feed fails), it falls back to the simulation and says so. Set `TRANSLOC_VEHICLES_URL=off` to turn it off, or point it at another feed.
-- **Conditions**: corridor traffic, current Charlottesville weather from Open-Meteo by default, campus events, rider reports. Each value is tagged with its source (Simulated / Demo control / Open-Meteo / Google Routes / Rider reports). Weather shows its observation time; if the provider is unavailable, the panel labels the simulated fallback and retries automatically.
+- **All lines (default view)** (`src/components/network/`, `src/lib/network.ts`): every line on one map with live UTS buses.
+  - **Stops & arrivals:** tap a stop (or search by stop or line name) to see every line that stops there and its next arrivals, plus nearby stops with their next bus. Stops shared by several lines are one station: the same TransLoc address, the same CAT stop, or stops within 20 m.
+  - **Plan a trip:** start from a stop, your location, or a point tapped on the map; end at a stop or a map point. Lists direct rides and one-transfer trips (≤200 m walk between stops, ≥1 min to make the connection), walking up to 400–500 m to a stop, sorted by arrival time, with the legs drawn on the map. Times: TrueTransit's AI ETAs for the Gold Line, TransLoc's estimates for other UTS lines (a full loop is added from TransLoc's scheduled segment times when the bus passes your destination before your stop), CAT's timetable. Live state comes from `/api/network/status` every 10 s.
+- **Line picker** (header): every UTS line TransLoc currently lists (the server re-reads TransLoc's route list every 10 min, falling back to the bundled snapshot `src/data/lines-uts.json`), plus CAT routes with a stop within 200 m of a UTS stop. The choice is remembered per browser.
+  - **Gold Line (route 67):** the full TrueTransit view below.
+  - **Other UTS lines:** route and stops from TransLoc, live buses, and **TransLoc's own** arrival estimates (`/api/lines/status`).
+  - **CAT lines:** route, stops and **scheduled** departures from CAT's GTFS (`src/data/cat-schedule.json`; weekday/Saturday service and holiday exceptions applied, Charlottesville local time). CAT has no public live feed we can read, so these are timetable times.
+- Real Gold Line buses on the map from their GPS reports, with **driver breaks** recognised at the Barracks Road Shopping Center (McDonald's) stop and Hereford Dr @ Runk Dining Hall.
+- **Stop details view** (`src/components/StopDetailsView.tsx`): select a stop (dropdown, map, or the *All stops · next bus* list) to see each shuttle's ETA as a live countdown, with status badges (**Driver Break Active**, **Delayed +Nm**, On time, Boarding), clock time, 10–90% range, confidence, stops away, GPS age, and notes (break point and expected departure, traffic, rider reports). Expand a card to compare the learned, historical, published-schedule and speed–distance estimates and the break time included. Tap the selected stop again (map or list) to deselect it and see the whole route.
+- **Live feed** (`src/services/translocPoller.ts`, `/api/vehicles`, `src/lib/live/`): the server polls the vehicle feed every 5 s (cached, with timeouts and backoff); the browser polls `/api/vehicles` every 5 s and follows the reconnect policy in `src/lib/live/feed-state.ts`. If the feed is up but no Gold Line bus has reported in 3 minutes, the panel says so and shows the scheduled service hours.
+- **Conditions**: corridor traffic, current Charlottesville weather from Open-Meteo, rider reports. Each value is tagged with its source (Estimate / Open-Meteo / Google Routes / Rider reports). Without a Google key, traffic is a typical time-of-day pattern tagged *Estimate*. If Open-Meteo is unavailable, weather shows *Unavailable* and the model assumes dry roads.
 - **Unusual stops**: possible extended stops detected from GPS movement history, always marked *Inferred*.
 - **Report an issue**: anonymous rider reports (no personal info collected).
-- **Demo controls** (bottom-left of the map on desktop, end of the panel on mobile): pause/resume, 1×/5×/15× speed, traffic congestion, JPJ Arena event, weather override (Clear / Rain; Live uses Open-Meteo), neural network on/off (shows the fallback), trigger extended stop, reset.
 
-**Analytics (`/analytics`)**: held-out model evaluation (baseline vs. historical average vs. NN without context vs. NN with context), error by horizon, context ablation by condition, demo-scenario scores, live session accuracy, traffic over time, system health, extended-stop events, and rider reports. Every figure is tagged *Model evaluation · synthetic data*, *Simulated session*, or *Project target · hypothesis*.
+**Analytics (`/analytics`)**: how much has been recorded, accuracy of each estimate (published schedule, recorded history, learned correction, speed–distance formula) on the most recent held-out recorded arrivals, recorded vs scheduled stop-to-stop times, recorded break lengths, the retraining log, traffic over time, system health, extended-stop events, and rider reports. Every figure is tagged *Recorded trips · real data*, *Live session*, or *Project target · hypothesis*.
 
 ---
 
@@ -61,7 +62,7 @@ This is the **unofficial, undocumented** RideSystems feed behind UVA's public li
 | **Stop names and order (28 stops, incl. detour)** | **Verified (official)** | Public UTS live tracker, [uva.transloc.com/routes/67/stops](https://uva.transloc.com/routes/67/stops) (route 67 = Gold Line), read 2026-11-03; matches the GTFS feed below |
 | **Route shape (10.01 km loop)** | **Official** | UVA's static GTFS feed (route `TL-67`, shape `TL-67`), published via TransLoc and listed on [Transitland](https://www.transit.land/feeds/f-university~of~virginia). Imported with `npm run import:gtfs` |
 | **All 28 stop coordinates** | **Official** | Same GTFS feed (`stops.txt`); every stop lies within 25 m of the shape. Replaced the earlier OpenStreetMap / hand-placed positions (largest corrections: JPJ West Entrance 156 m, Barracks Road Shopping Center 103 m) |
-| **Scheduled service days and hours** | **Official schedule** | GTFS `calendar.txt` + `frequencies.txt` → `src/data/gold-schedule.json`: Mon–Fri 5:00 AM–5:55 PM through 2026-12-11. Outside those hours the app says there is no scheduled service and that the buses shown are a simulated demo. Holiday exceptions (`calendar_dates.txt`) are not applied; the feed's headway figures are not used because they don't look reliable |
+| **Scheduled service days and hours** | **Official schedule** | GTFS `calendar.txt` + `frequencies.txt` → `src/data/gold-schedule.json`: Mon–Fri 5:00 AM–5:55 PM through 2026-12-11. When no bus is reporting, the app says whether service is scheduled and when it next starts. Holiday exceptions (`calendar_dates.txt`) are not applied; the feed's headway figures are not used because they don't look reliable |
 | Gold Line exists; streets and destinations served | **Verified (official)** | UVA Parking & Transportation [transit routes page](https://parking.virginia.edu/transitroutes) and the 2025 *UTS Bus Book* PDF |
 | Driver breaks | **Team observation** | Breaks at the Shopping Center (McDonald's) stop and Runk Dining Hall, leaving 5–10 min later, usually on :00/:15/:30/:45. Not a published UTS schedule |
 
@@ -69,46 +70,42 @@ The GTFS feed is a **schedule only**: it has no live vehicle positions, and Tran
 
 ---
 
-## ETA prediction engine
+## ETA prediction from recorded history
 
-All of it lives in `src/ai/eta/`:
+There is no public database of past UVA bus arrivals (UVA's GTFS on Transitland is a schedule only, and TransLoc's API is real-time only). So TrueTransit starts from the official schedule and builds its own history from the live feed.
+
+**1. Starting point: the published schedule.** `npm run import:gtfs` reads the scheduled arrival/departure offsets in UVA's GTFS `stop_times.txt` and writes one scheduled time per Gold Line stop-to-stop segment (`src/data/gold-segment-prior.json`; 25 of 28 segments from timed GTFS stop pairs, the 3 detour segments from the line's scheduled pace × distance).
+
+**2. Recording real trips (server, always on).** `src/instrumentation.ts` starts `src/server/history/service.ts` when the server starts. Whether or not anyone has the app open, it polls the Gold Line feed every 5 s (every 60 s when no bus is reporting) and:
+- records each **stop visit**: when the bus entered and left a 60 m zone around the stop, interpolated between GPS reports (`src/ai/history/stop-events.ts`). Data gaps over 2 min and impossible jumps drop the visit rather than guess.
+- records **labeled samples**: every minute, for each bus, a few stops ahead are picked and the bus's GPS state is held; when the bus reaches that stop, the real travel time becomes the label (`src/ai/history/collector.ts`).
+
+Both go to append-only files in `data/history/` (git-ignored; `TRUETRANSIT_DATA_DIR` moves it). Stop visits are kept 180 days and samples the latest 60,000 (45 days).
+
+**3. History table.** `src/ai/history/segment-table.ts` turns stop visits into stop-to-stop times per hour of day. Each estimate is recency-weighted (21-day half-life) and shrinks toward the schedule (worth 3 trips) or, per hour, toward the all-day value (worth 5), so a segment with few recordings stays close to the schedule. At the two **driver-break stops**, the recorded median rest replaces the quarter-hour rule once ≥8 rests are recorded and it has predicted them at least 10% better.
+
+**4. Continuous training.** Every 10 min, if new data arrived, `src/ai/history/learner.ts`:
+1. holds out the newest 20% of samples and rebuilds the history table from stop visits *before* them (so held-out trips are never in the history they're scored on);
+2. scores the published schedule, the history table and the speed–distance formula on those held-out arrivals;
+3. trains a small network (22 inputs → 32 → 16 → 1, `trainer.ts`, run in small steps so the server stays responsive) that corrects the historical estimate, continuing from the previous weights (fresh start daily);
+4. ships the correction only if it beats history alone by ≥2% on the held-out arrivals; otherwise the app shows the historical estimate;
+5. sets the 10–90% range from the held-out errors of whatever is shown.
+
+The browser loads the result from `/api/eta-model` every 3 minutes (`src/ai/eta/active-model.ts`). Until anything is recorded, ETAs are the published schedule plus expected breaks, and the card says so.
 
 | File | Role |
 |---|---|
-| `observation.ts` | What a predictor may know: GPS fix history only (position, speed, stationary time, data age). The simulator's hidden state (planned dwell, hold length) is never used |
-| `features.ts` | One feature builder shared by training, evaluation and the browser. **18 core features**: remaining distance, stops between, recent and instantaneous speed, route progress, historical segment travel time, time of day (sin/cos), weekend, stationary minutes, time stationary beyond normal (dwell, or past expected break departure), GPS data age, at-stop flag, baseline estimate, **remaining break time** (if parked at a break point), **breaks ahead** before the stop, and **expected wait at those breaks** (from the quarter-hour rule). **4 context features**: traffic ahead (distance-weighted congestion), precipitation, event exposure, and weighted recent rider reports on the path |
-| `baseline.ts` | Speed–distance baseline: `remaining / recent speed + 20 s × intermediate stops − GPS age`, with a typical speed substituted when crawling. Also the **fallback** |
-| `mlp.ts` | Feed-forward network inference (dense + ReLU), normalisation, model validation |
-| `trainer.ts` | From-scratch training: He init, mini-batch backprop, Adam, Huber loss, early stopping. Gradient-checked in tests |
-| `dataset.ts` | **Synthetic** data generator. Each run is an independent 75-min service window with random time of day, traffic incidents, network-wide jams, rain, arena events, extended holds, GPS dropouts and synthetic rider reports. Labels are the simulated bus's actual arrival time |
-| `predictor.ts` | In-app inference: the **displayed ETA is the context network's output**. Also computes the no-context network (for the "context +x min" note), the baseline, a calibrated 10–90% range, confidence, and delay status. Falls back to the baseline (labelled "Fallback formula") if weights are missing/invalid, inference fails, or the demo switch is off |
-| `../etaEngine.ts` | **ETA correction engine** (Issue #2): TransLoc fixes → route positions → observations → corrected ETAs. Detects driver breaks at Barracks Road and Runk ("Driver Break Active"), keeps the ETA from ending before the break does, adds "Delayed +Nm" badges, and scores itself on held-out runs |
-| `models/*.json` | Trained weights for both networks + historical segment times |
+| `src/ai/eta/observation.ts` | GPS-only view of a bus: position, speed, stationary time, data age |
+| `src/ai/eta/features.ts` | History lookups (segment times for the hour, break departures) and the learned model's **20 inputs**: distance, stops between, speeds, route progress, historical travel time, time of day, weekend, stationary/excess time, GPS age, at-stop, speed–distance estimate, break wait now/ahead, typical time, traffic ahead, precipitation |
+| `src/ai/eta/predictor.ts` | Shown ETA = historical estimate (+ learned correction when shipped). Also schedule-only and speed–distance estimates, range, confidence, delay status |
+| `src/ai/eta/baseline.ts` | Speed–distance formula: comparison and last-resort fallback |
+| `src/ai/etaEngine.ts` | TransLoc fixes → route positions → observations → corrected ETAs; driver-break detection and badges |
+| `src/ai/history/` | Stop-visit detection, history table, labeled samples, collector, learner (pure, unit-tested) |
+| `src/server/history/` | Background service and on-disk store |
 
-**Evaluation protocol.** 400 synthetic runs (4 buses, 75-min windows, random conditions) are split **by run** into 70% train, 15% validation (early stopping and calibration), and 15% test, so no simulated trip contributes rows to more than one split. Both networks are scored on the same test runs. Pairs where the bus is already stopped at the target stop are not samples: the app shows "Boarding" there, and the bus's next arrival at that stop is a full lap later.
+Rider reports are shown on arrival cards but are **not** a model input: they live in each rider's browser, so the server can't learn from them. Campus events have no live source and aren't an input either.
 
-**How the network works.** It is a *correction model*: it predicts how far the actual travel time will differ from the schedule-aware typical time (historical segment times plus expected driver breaks), and the app adds that correction back. Break expectations are **fleet-aware**: using the other buses' GPS, a bus that reaches a break point behind another one can't take the same quarter-hour mark and leaves at least 6 min after it (a dispatcher-style assumption shared with the simulator).
-
-**Current results** (held-out synthetic test, 60 runs, 108,000 predictions, MAE in minutes):
-
-| Model | MAE |
-|---|---|
-| Speed–distance baseline (ignores driver breaks) | 7.05 |
-| Historical average + expected breaks (schedule-like, fleet-aware) | 3.07 |
-| Neural net, no context | 2.74 |
-| Neural net + context (shown in app) | **2.56** |
-
-- 64% lower error than the speed–distance baseline. Much of that comes from the baseline not knowing about driver breaks.
-- 17% lower than the schedule-aware historical average, which is the fairer comparison.
-- Contextual features cut error by 7% overall vs. the no-context network, and by 9–19% under heavy traffic, rain and arena events.
-- The calibrated 10–90% range covered 79% of test arrivals.
-- **Alpha target (MAE ≤ 2.0 min): not met overall.** It is met on 4 of 6 demo scenarios (default 1.60, congestion 1.69, arena event 1.65, extended stop 1.53; see the Analytics page) but not in rain (2.02) or with congestion + rain + a hold combined (2.51). Long horizons (20+ min, MAE 3.5) dominate the error: when no quarter-hour mark fits, break length is random, and that can't be predicted from GPS.
-
-`npm run evaluate:heldout` scores the engine on freshly simulated runs with unseen seeds (2.35 min on 48 runs).
-
-These numbers come from the simulator's assumptions; change those and the numbers change. They do **not** support or refute the 60% real-world hypothesis.
-
----
+**Accuracy.** Real-world accuracy is measured continuously on the Analytics page. It needs a few service days of recordings before the numbers mean much (scoring starts at 300 recorded arrivals; the learned correction trains from 300 training samples).
 
 ## Extended-stop detection
 
@@ -119,11 +116,11 @@ These numbers come from the simulator's assumptions; change those and the number
 
 Every event is `confirmed: false`. GPS alone cannot tell *why* a bus is parked, so nothing is labelled a confirmed driver break.
 
-**Break departure rule** (`expectedLayoverDeparture` in `src/lib/route.ts`, shared by the simulator, the model and detection): leave on the first quarter-hour mark that is 4–12 min after arriving; if none falls in that window, leave after a typical 7.5-min rest. The simulator also keeps at least 6 min between two buses leaving the same break point.
+**Break departure rule** (`expectedLayoverDeparture` in `src/lib/route.ts`): leave on the first quarter-hour mark that is 4–12 min after arriving; if none falls in that window, leave after a typical 7.5-min rest. Buses leave the same break point at least 6 min apart. ETAs switch to the **recorded** median rest at a break stop once it has predicted recorded departures better (see above).
 
 ## What "On time / slower / Delayed" means
 
-Each arrival card compares the neural-network ETA with the **typical** trip from the bus's current position to the stop: the usual moving time between stops (historical averages from simulated runs) plus the expected driver breaks on the way. It is not the speed–distance formula, and UTS publishes no Gold Line timetable to compare against.
+Each arrival card compares the shown ETA with the **typical** trip from the bus's current position to the stop: recorded stop-to-stop times for this hour plus the expected driver breaks on the way. With no learned correction shipped, the shown ETA *is* the typical trip, so the card says On time unless a bus is held past its expected break departure. It is not the speed–distance formula, and UTS publishes no Gold Line timetable to compare against.
 
 | Label | ETA vs typical |
 |---|---|
@@ -135,7 +132,7 @@ Hover the label in the app to see the typical time for that trip.
 
 ## Rider reports
 
-Categories: delayed, did not stop, possible extended stop, crowded, other. A free-text "Other" report is categorised **locally** by keyword (no AI service). Reports are stored in the browser's `localStorage`. Reports from the current simulation session within the last 20 simulated minutes, on stops along a bus's path (or naming that bus), feed the network's `reportsAhead` input, weighted by category and age. The arrival card says when reports were factored in.
+Categories: delayed, did not stop, possible extended stop, crowded, other. A free-text "Other" report is categorised **locally** by keyword (no AI service). Reports are stored in the browser's `localStorage`. Reports from the current browser session within the last 20 minutes, on stops along a bus's path (or naming that bus), feed the network's `reportsAhead` input, weighted by category and age. The arrival card says when reports were factored in.
 
 ---
 
@@ -145,13 +142,13 @@ Copy `.env.example` to `.env.local`. **All are optional.**
 
 | Variable | Used by | Without it |
 |---|---|---|
-| `GOOGLE_MAPS_API_KEY` | `/api/traffic` (server only) | Traffic is a deterministic simulated time-of-day pattern, labelled *Simulated* |
-| `TRANSLOC_VEHICLES_URL` | `/api/vehicles` (server only) | Uses UVA's public live map feed; set to `off` for simulated shuttles only |
+| `GOOGLE_MAPS_API_KEY` | `/api/traffic` (server only) | Traffic is a typical time-of-day pattern, labelled *Estimate* |
+| `TRANSLOC_VEHICLES_URL` | `/api/vehicles` (server only) | Uses UVA's public live map feed; `off` turns live data off (no buses shown) |
 | `TRANSLOC_ROUTE_IDS` | `/api/vehicles` | `67` (Gold Line) with the default feed |
 
 **Google Routes API setup.** Create a key in Google Cloud Console, enable the **Routes API**, and restrict the key to that API (and to your server's IPs if possible). Never expose it with `NEXT_PUBLIC_`. The route calls `computeRoutes` three times (one per corridor) and caches for 5 minutes per server instance, i.e. about 860 calls per day per instance at most. Check current Google Maps Platform pricing and set a quota cap. Google's travel times describe **cars on nearby roads**: they are used only as a model input and are never drawn as or substituted for the shuttle route.
 
-**Weather** comes from [Open-Meteo](https://open-meteo.com) (no API key required) and is applied by default. The dashboard requests a refresh every 10 minutes; the server also caches successful responses for 10 minutes and coalesces concurrent cache misses within a server process. If Open-Meteo is unavailable, the app uses simulated clear weather, labels it as simulated, and retries on the next refresh. The *Clear* and *Rain* demo controls override the live weather for repeatable demonstrations; selecting *Live* restores the Open-Meteo data.
+**Weather** comes from [Open-Meteo](https://open-meteo.com) (no API key required) and is applied by default. The dashboard requests a refresh every 10 minutes; the server also caches successful responses for 10 minutes and coalesces concurrent cache misses within a server process. If Open-Meteo is unavailable, the panel shows *Unavailable*, the model assumes dry roads, and the app retries on the next refresh.
 
 The free Open-Meteo API is intended for **non-commercial use**, is limited to 10,000 calls per day, and has no uptime guarantee. The app's server-side cache reduces upstream traffic, but the in-memory cache is per server process and may be reset by restarts or multiplied across instances. Open-Meteo data is provided under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); provide attribution to Open-Meteo and indicate modifications where applicable. Review Open-Meteo's current [pricing and usage terms](https://open-meteo.com/en/pricing) before deploying beyond a class/demo project.
 
@@ -170,26 +167,32 @@ Map tiles come from the public OpenStreetMap tile server. Its [usage policy](htt
 ```
 src/
   app/                    pages (/, /analytics) and thin API route handlers
-  services/               external data ingestion: weather (Open-Meteo), traffic (Google Routes)
+  services/               external data: vehicles (TransLoc), line catalog + arrivals (lineFeeds.ts), weather, traffic
   ai/eta/                 features, baseline, MLP, trainer, dataset, predictor, trained weights
   ai/detection.ts         extended-stop / driver-break detection
-  components/dashboard/   map, arrivals, conditions, alerts, demo controls, report dialog
+  components/dashboard/   Gold Line map, arrivals, conditions, alerts, report dialog
+  components/lines/       generic line view (other UTS lines, CAT lines)
   components/analytics/   analytics page and charts
-  data/                   gold-line.json (route), gold-schedule.json (service hours), evaluation.json, demo-scenarios.json
+  data/                   lines-uts.json, lines-cat.json, cat-schedule.json (line catalog), gold-line.json (route), gold-schedule.json (service hours), gold-segment-prior.json (scheduled stop-to-stop times)
   lib/route.ts            route geometry, stops, segments
   lib/gtfs.ts             UVA static GTFS parsing (route shape, stops, service hours)
-  lib/context.ts          traffic / weather / event context + simulated patterns
-  lib/sim/                deterministic engine, browser controller, React store
+  lib/lines.ts            line catalog parsing (TransLoc route list, CAT GTFS) and timetable lookups
+  lib/context.ts          traffic / weather / event context + typical patterns
+  lib/live/               browser controller for the live Gold Line feed, reconnect policy, React store
+  ai/history/             stop-visit detection, history table, collector, continuous learner
+  server/history/         background recording + retraining service, on-disk store (data/history/)
+  lib/sim/                legacy simulator (types and unit tests only; not used for predictions)
   lib/reports.ts          rider reports + local categorisation
-scripts/                  train.ts, evaluate.ts, heldout.ts, import-gtfs.ts
+scripts/                  import-gtfs.ts, import-lines.ts
 tests/                    Vitest unit, integration and component tests (React Testing Library)
 ```
 
 ## Known limitations
 
-- Live buses rely on an unofficial, undocumented feed (opt-in). Without it, or outside service, shuttle movement is simulated. In live mode the demo controls (traffic, weather, event) still feed the model's context inputs, but holds and speed only affect the simulation.
-- The ETA model is trained only on synthetic data from this simulator. Its accuracy on real UTS buses is unknown, and it would need retraining on real GPS and arrival history.
-- Gold Line only. Other routes appear in the selector but are disabled.
+- Live buses rely on an unofficial, undocumented feed. If it changes or stops, the app shows the outage; it never falls back to fake buses.
+- ETA history is recorded by the running server only. A fresh deployment starts from the published schedule, and recording needs a long-running Node server (not serverless) with a writable `data/history/` folder.
+- Stop arrival times come from GPS reports every ~5 s, interpolated; a stop visit with a report gap over 2 minutes is dropped.
+- AI-corrected ETAs cover the Gold Line only; other UTS lines show TransLoc's estimates and CAT lines show the published timetable (no CAT live data).
 - Route, stops and service hours come from UVA's static GTFS schedule; re-run `npm run import:gtfs` when UTS changes the route. The schedule has no live positions.
 - Rider reports live in one browser; there is no shared backend or moderation.
-- Campus events are a demo toggle, not a real event feed.
+- There is no campus-event feed, so events don't affect ETAs.

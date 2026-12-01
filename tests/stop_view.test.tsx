@@ -8,7 +8,7 @@ import type { CorrectedEta, DriverBreakStatus } from "@/ai/etaEngine";
 import { StopDetailsView, StopList, formatCountdown } from "@/components/StopDetailsView";
 
 /**
- * Issue #3: UTS stop details view with AI-corrected ETAs.
+ * Issue #3: UTS stop details view with history-based ETAs.
  * ETAs here are hand-built fixtures so the UI is tested independently of the model.
  */
 
@@ -38,18 +38,17 @@ function eta(over: Partial<CorrectedEta> = {}): CorrectedEta {
     etaSec,
     lowSec: etaSec - 60,
     highSec: etaSec + 120,
-    method: "neural-net",
+    method: "learned",
     fallbackReason: null,
     confidence: "high",
     confidenceReasons: [],
-    nnContextSec: etaSec,
-    nnNoContextSec: etaSec - 10,
+    learnedSec: etaSec,
+    scheduleSec: etaSec - 20,
     baselineSec: etaSec - 30,
-    typicalSec: etaSec,
+    typicalSec: etaSec - 10,
     layover: { currentStop: null, currentDepartT: null, currentWaitSec: 0, overdueSec: 0, ahead: [], aheadWaitSec: 0 },
     delaySec: 0,
     delayStatus: "on-time",
-    contextEffectSec: 10,
     trafficAhead: 0.2,
     reportsMatched: 0,
     remainingM: 1500,
@@ -165,39 +164,43 @@ describe("StopDetailsView", () => {
     expect(screen.getByText("Now")).toBeInTheDocument();
   });
 
-  it("labels fallback estimates when the neural network is not used", () => {
+  it("labels fallback estimates when history can't be used", () => {
     render(
       <StopDetailsView
         stopIndex={CENTRAL}
-        etas={[eta({ method: "baseline-fallback", fallbackReason: "Neural network turned off in demo controls" })]}
+        etas={[eta({ method: "baseline-fallback", learnedSec: null, fallbackReason: "Historical times unavailable" })]}
         asOf={NOW}
       />,
     );
     expect(screen.getByText("Fallback formula")).toBeInTheDocument();
-    expect(screen.getByText(/turned off in demo controls/)).toBeInTheDocument();
+    expect(screen.getByText(/Historical times unavailable/)).toBeInTheDocument();
+  });
+
+  it("labels the historical estimate when no learned correction is in use", () => {
+    render(<StopDetailsView stopIndex={CENTRAL} etas={[eta({ method: "historical", learnedSec: null })]} asOf={NOW} />);
+    expect(screen.getByText("Historical ETA")).toBeInTheDocument();
   });
 
   it("expands a card to compare the model estimates", async () => {
     vi.useRealTimers();
     const user = userEvent.setup();
     render(<StopDetailsView stopIndex={CENTRAL} etas={[eta()]} asOf={NOW} />);
-    const toggle = screen.getByRole("button", { name: /AI-corrected ETA/ });
+    const toggle = screen.getByRole("button", { name: /Learned ETA/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Neural net (with context)")).toBeInTheDocument();
+    expect(screen.getByText("Learned (history + correction)")).toBeInTheDocument();
+    expect(screen.getByText("Published schedule (GTFS) + breaks")).toBeInTheDocument();
     expect(screen.getByText("Speed–distance baseline")).toBeInTheDocument();
   });
 
-  it("shows a waiting state before the first GPS updates", () => {
+  it("says so when no bus is reporting", () => {
     render(<StopDetailsView stopIndex={CENTRAL} etas={[]} asOf={NOW} />);
-    expect(screen.getByText(/Waiting for the first GPS updates/)).toBeInTheDocument();
+    expect(screen.getByText(/No Gold Line bus is reporting/)).toBeInTheDocument();
   });
 
-  it("says whether shuttles are simulated or from the live TransLoc feed", () => {
-    const { rerender } = render(<StopDetailsView stopIndex={CENTRAL} etas={[eta()]} asOf={NOW} />);
-    expect(screen.getByText("Simulated shuttles")).toBeInTheDocument();
-    rerender(<StopDetailsView stopIndex={CENTRAL} etas={[eta()]} asOf={NOW} dataSource="live" />);
+  it("labels arrivals as coming from the live TransLoc feed", () => {
+    render(<StopDetailsView stopIndex={CENTRAL} etas={[eta()]} asOf={NOW} />);
     expect(screen.getByText("Live TransLoc feed")).toBeInTheDocument();
   });
 });

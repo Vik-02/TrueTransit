@@ -2,37 +2,27 @@
 
 import { useEffect, useRef } from "react";
 import L from "leaflet";
-import { Maximize, Minus, Plus } from "lucide-react";
+import { LocateFixed, Maximize, Minus, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { attachUserLocation, centreOnUser } from "@/components/map/user-location";
 import { route } from "@/lib/route";
-import { getController } from "@/lib/sim/store";
+import { getController } from "@/lib/live/store";
 import { formatClock } from "@/lib/format";
-import type { Snapshot } from "@/lib/sim/controller";
+import type { Snapshot } from "@/lib/live/controller";
+import { busIcon, setBusHeading, setBusRing } from "@/components/map/bus-marker";
 
 interface Props {
   sim: Snapshot;
-  selectedStop: number;
+  /** Null: no stop selected, whole route shown. */
+  selectedStop: number | null;
+  /** Called with the tapped stop; tapping the selected stop again is the parent's cue to deselect. */
   onSelectStop: (index: number) => void;
 }
 
+const BUS_COLOR = "#232d4b"; // navy: stands out on the gold route line
+
 const ROUTE_LATLNGS = route.path.map(([lat, lon]) => L.latLng(lat, lon));
 const ROUTE_BOUNDS = L.latLngBounds(ROUTE_LATLNGS);
-
-function busIcon(n: number) {
-  return L.divIcon({
-    className: "tt-bus-marker",
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
-    html: `
-      <div class="relative size-10" data-bus>
-        <div data-ring class="absolute inset-0 rounded-full"></div>
-        <div data-heading class="tt-bus absolute inset-0">
-          <svg viewBox="0 0 40 40" class="absolute inset-0"><path d="M20 1.5 L25.5 9 L14.5 9 Z" fill="var(--orange)" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
-        </div>
-        <div data-body class="absolute inset-[7px] flex items-center justify-center rounded-full border-2 border-white bg-[var(--navy)] text-[12px] font-semibold text-white shadow-[0_4px_12px_rgb(15_23_42/0.35)]">${n}</div>
-        <div data-flag class="absolute -top-0.5 -right-0.5 hidden size-3.5 rounded-full border-2 border-white bg-amber-500"></div>
-      </div>`,
-  });
-}
 
 /** Small chevrons along the route showing direction of travel (the Gold Line runs as a one-way loop). */
 function directionMarkers(): L.Marker[] {
@@ -80,6 +70,7 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
       maxBounds: ROUTE_BOUNDS.pad(1.2),
     });
     mapRef.current = map;
+    const detachUser = attachUserLocation(map);
     map.fitBounds(ROUTE_BOUNDS, { padding: [36, 36] });
 
     // Standard OpenStreetMap tiles (no key). Softened via CSS (.tt-basemap) so the route reads first.
@@ -98,7 +89,7 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
       color: "#e57200",
       weight: 0,
       fillColor: "#e57200",
-      fillOpacity: 0.18,
+      fillOpacity: 0,
       interactive: false,
     }).addTo(map);
 
@@ -116,7 +107,7 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
 
     const markers = busMarkers.current;
 
-    // Animate markers every frame. The set of buses can change (live feed vs. simulation),
+    // Animate markers every frame. The set of buses changes as they start and stop reporting,
     // so markers are added and removed to match the controller's current positions.
     let raf = 0;
     let lastIds = "";
@@ -129,8 +120,8 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
           m.remove();
           markers.delete(id);
         }
-        positions.forEach((p, i) => {
-          const marker = L.marker([p.lat, p.lon], { icon: busIcon(i + 1), zIndexOffset: 1000, keyboard: false })
+        positions.forEach((p) => {
+          const marker = L.marker([p.lat, p.lon], { icon: busIcon(BUS_COLOR), zIndexOffset: 1000, keyboard: false })
             .bindTooltip("", { className: "tt-tooltip", direction: "top", offset: [0, -18] })
             .addTo(map);
           markers.set(p.id, marker);
@@ -140,8 +131,7 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
         const m = markers.get(p.id);
         if (!m) continue;
         m.setLatLng([p.lat, p.lon]);
-        const heading = m.getElement()?.querySelector<HTMLElement>("[data-heading]");
-        if (heading) heading.style.transform = `rotate(${p.heading}deg)`;
+        setBusHeading(m, p.moving ? p.heading : null);
       }
       raf = requestAnimationFrame(frame);
     };
@@ -151,6 +141,7 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
     ro.observe(containerRef.current);
 
     return () => {
+      detachUser();
       cancelAnimationFrame(raf);
       ro.disconnect();
       map.remove();
@@ -159,19 +150,26 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
     };
   }, []);
 
-  // Selected stop styling.
+  // Selected stop styling. Clearing the selection zooms back out to the whole route.
+  const hadSelection = useRef(selectedStop !== null);
   useEffect(() => {
     stopLayers.current.forEach((m, i) => {
       const sel = i === selectedStop;
       m.setStyle(stopStyle(i, sel));
       if (sel) m.bringToFront();
     });
-    const stop = route.stops[selectedStop];
-    selectedHalo.current?.setLatLng([stop.lat, stop.lon]);
+    if (selectedStop === null) {
+      selectedHalo.current?.setStyle({ fillOpacity: 0 });
+      if (hadSelection.current) mapRef.current?.fitBounds(ROUTE_BOUNDS, { padding: [36, 36] });
+    } else {
+      const stop = route.stops[selectedStop];
+      selectedHalo.current?.setLatLng([stop.lat, stop.lon]).setStyle({ fillOpacity: 0.18 });
+    }
+    hadSelection.current = selectedStop !== null;
   }, [selectedStop]);
 
   // Bus tooltips + status styling (updates with each snapshot, ~4 Hz).
-  const nextForStop = sim.predictionsByStop[selectedStop]?.[0]?.vehicleId;
+  const nextForStop = selectedStop === null ? undefined : sim.predictionsByStop[selectedStop]?.[0]?.vehicleId;
   useEffect(() => {
     const flagged = new Set(
       sim.activeStationary.filter((e) => e.category === "possible-extended-stop").map((e) => e.vehicleId),
@@ -193,16 +191,16 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
       m.setTooltipContent(
         `<div class="font-semibold">${v.label} · ${v.id}</div><div class="opacity-80">${status}</div><div class="opacity-80">Next: ${route.stops[v.nextStop].name}</div>`,
       );
-      const el = m.getElement();
-      if (!el) continue;
-      el.querySelector<HTMLElement>("[data-flag]")?.classList.toggle("hidden", !flagged.has(v.id));
-      const ring = el.querySelector<HTMLElement>("[data-ring]");
-      if (ring) ring.style.boxShadow = v.id === nextForStop ? "0 0 0 3px rgb(229 114 0 / 0.55)" : "none";
-      const body = el.querySelector<HTMLElement>("[data-body]");
-      if (body) body.setAttribute("aria-label", `${v.label}, ${status}`);
+      setBusRing(m, flagged.has(v.id) ? "alert" : v.id === nextForStop ? "next" : null);
+      m.getElement()?.querySelector<HTMLElement>("[data-bus]")?.setAttribute("aria-label", `${v.label}, ${status}`);
     }
   }, [sim.vehicles, sim.activeStationary, nextForStop]);
 
+  const locateMe = () => {
+    const map = mapRef.current;
+    const error = map ? centreOnUser(map) : null;
+    if (error) toast.error(error);
+  };
   const zoom = (d: number) => (d > 0 ? mapRef.current?.zoomIn(1) : mapRef.current?.zoomOut(1));
   const fit = () => mapRef.current?.fitBounds(ROUTE_BOUNDS, { padding: [36, 36] });
 
@@ -222,6 +220,10 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
         <MapButton label="Fit to route" onClick={fit}>
           <Maximize />
         </MapButton>
+        <div className="h-px bg-border" />
+        <MapButton label="Show my location" onClick={locateMe}>
+          <LocateFixed />
+        </MapButton>
       </div>
 
       <div className="absolute right-3 bottom-6 z-[500] hidden rounded-xl border bg-white/95 px-3 py-2.5 text-[11px] text-muted-foreground shadow-sm backdrop-blur sm:block">
@@ -233,11 +235,13 @@ export default function MapView({ sim, selectedStop, onSelectStop }: Props) {
           <span>Stop</span>
           <span className="mx-auto size-3 rounded-full border-2 border-white bg-orange shadow" />
           <span>Selected stop</span>
+          <span className="mx-auto size-3 rounded-full border-2 border-white bg-[#1a73e8] shadow" />
+          <span>You</span>
           <span className="mx-auto size-3 rounded-full border-2 border-white bg-navy shadow" />
           <span>Driver break point</span>
-          <span className="mx-auto flex size-4 items-center justify-center rounded-full bg-navy text-[8px] font-semibold text-white">1</span>
-          <span>{sim.mode === "live" ? "Shuttle (live)" : "Shuttle (simulated)"}</span>
-          <span className="mx-auto size-2.5 rounded-full bg-amber-500" />
+          <span className="mx-auto size-3.5 rounded-full border-2 border-white bg-navy shadow" />
+          <span>Shuttle (live, points where it&apos;s heading)</span>
+          <span className="mx-auto size-3.5 rounded-full border-2 border-white bg-navy ring-2 ring-amber-500" />
           <span>Possible extended stop</span>
         </div>
       </div>

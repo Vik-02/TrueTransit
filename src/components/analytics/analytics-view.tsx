@@ -1,22 +1,21 @@
 "use client";
 
-import { FlaskConical, Info, Radio, Target, Trash2 } from "lucide-react";
+import { Database, Info, Radio, Target, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { route } from "@/lib/route";
-import { useSim } from "@/lib/sim/store";
-import { getController } from "@/lib/sim/store";
+import { useLive } from "@/lib/live/store";
+import { getController } from "@/lib/live/store";
 import { REPORT_CATEGORIES } from "@/lib/reports";
-import { CONTEXT_MODEL } from "@/ai/eta/predictor";
 import { formatClock, formatDuration } from "@/lib/format";
-import evaluation from "@/data/evaluation.json";
-import demoScenarios from "@/data/demo-scenarios.json";
-import { ChartOrTable, CongestionChart, CORRIDOR_SERIES, HorizonChart, MODEL_SERIES } from "./charts";
+import { serviceClock } from "@/lib/service-clock";
+import type { ModelScore } from "@/ai/eta/active-model";
+import { ChartOrTable, CongestionChart, CORRIDOR_SERIES, MODEL_SERIES } from "./charts";
 
 type Kind = "eval" | "session" | "target";
 
-const KIND: Record<Kind, { label: string; icon: typeof FlaskConical; cls: string }> = {
-  eval: { label: "Model evaluation · synthetic data", icon: FlaskConical, cls: "border-violet-200 bg-violet-50 text-violet-800" },
-  session: { label: "Simulated session", icon: Radio, cls: "border-amber-200 bg-amber-50 text-amber-800" },
+const KIND: Record<Kind, { label: string; icon: typeof Database; cls: string }> = {
+  eval: { label: "Recorded trips · real data", icon: Database, cls: "border-violet-200 bg-violet-50 text-violet-800" },
+  session: { label: "Live session", icon: Radio, cls: "border-emerald-200 bg-emerald-50 text-emerald-800" },
   target: { label: "Project target · hypothesis", icon: Target, cls: "border-orange/30 bg-orange-50 text-orange-600" },
 };
 
@@ -63,32 +62,43 @@ function Stat({ label, value, unit, sub, kind }: { label: string; value: string;
   );
 }
 
-const pctText = (v: number | null) => (v === null ? "—" : `${v > 0 ? "−" : "+"}${Math.abs(v).toFixed(1)}%`);
-const lowerText = (v: number | null) => (v === null ? "—" : v >= 0 ? `${v.toFixed(1)}% lower error` : `${Math.abs(v).toFixed(1)}% higher error`);
+const minText = (v: ModelScore | null | undefined) => (v ? v.maeMin.toFixed(2) : "—");
+const whenText = (ms: number | null | undefined) => {
+  if (!ms) return "—";
+  const c = serviceClock(ms);
+  const days = Math.floor((Date.now() - ms) / 86_400_000);
+  return `${days > 0 ? `${days}d ago, ` : ""}${formatClock(c.secondsOfDay)}`;
+};
 
 export function AnalyticsView() {
-  const sim = useSim();
-  const o = evaluation.overall;
+  const sim = useLive();
+  const model = sim?.model;
+  const status = model?.status ?? null;
+  const metrics = model?.bundle.metrics ?? null;
+  const table = model?.bundle.table;
+  const scores = metrics?.scores;
+  const shownScore = metrics ? (metrics.shown === "learned" ? scores?.learned : scores?.historical) : null;
+  const gainVsSchedule =
+    shownScore && scores?.schedule && scores.schedule.maeMin > 0 ? (1 - shownScore.maeMin / scores.schedule.maeMin) * 100 : null;
+  const gainVsBaseline =
+    shownScore && scores?.baseline && scores.baseline.maeMin > 0 ? (1 - shownScore.maeMin / scores.baseline.maeMin) * 100 : null;
 
-  const contextLosses = demoScenarios.rows
-    .filter((r) => r.nnNoContext < r.nnContext)
-    .map((r) => r.scenario.replace("Demo: ", "").replace(/^\+ /, "the ") + " scenario");
-  const histWins = demoScenarios.rows
-    .filter((r) => r.historical < Math.min(r.nnContext, r.nnNoContext))
-    .map((r) => r.scenario.replace("Demo: ", "").replace(/^\+ /, "the ") + " scenario");
-  const horizonData = evaluation.byHorizon.map((h) => ({ ...h, label: h.label.replace(" min", "") + " min" }));
+  const scoreRows = MODEL_SERIES.map((m) => ({ ...m, score: scores?.[m.key] ?? null }));
+  const maxMae = Math.max(0.01, ...scoreRows.map((r) => r.score?.maeMin ?? 0));
 
-  // Live (simulated) session accuracy from resolved predictions.
-  const errs = sim?.onlineErrors ?? [];
-  const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-  const sessNN = avg(errs.flatMap((e) => (e.nn === null ? [] : [e.nn])));
-  const sessBase = avg(errs.map((e) => e.baseline));
-  const sessNoCtx = avg(errs.flatMap((e) => (e.noCtx === null ? [] : [e.noCtx])));
+  const segmentRows = table
+    ? route.stops.map((stop, i) => {
+        const next = route.stops[(i + 1) % route.stops.length];
+        const recorded = table.overall.meanSec[i];
+        return { i, from: stop.name, to: next.name, schedule: table.schedule[i], recorded, trips: table.overall.weight[i], diff: recorded - table.schedule[i] };
+      })
+    : [];
+  const recordedSegments = segmentRows.filter((r) => r.trips > 0).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
 
   const allPreds = sim?.predictionsByStop.flat() ?? [];
   const conf = { high: 0, medium: 0, low: 0 };
   allPreds.forEach((p) => conf[p.confidence]++);
-  const nnShare = allPreds.length ? allPreds.filter((p) => p.method === "neural-net").length / allPreds.length : 0;
+  const learnedShare = allPreds.length ? allPreds.filter((p) => p.method === "learned").length / allPreds.length : 0;
   const freshness = sim?.vehicles.map((v) => v.obs?.freshnessSec ?? 0) ?? [];
 
   const congestionData = (sim?.history ?? []).map((h) => ({ time: formatClock(h.t), emmet: h.emmet, massie: h.massie, grounds: h.grounds }));
@@ -102,8 +112,8 @@ export function AnalyticsView() {
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-tight text-navy">Prediction analytics</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            How well the Gold Line ETA models perform, and what the simulation is doing right now. Every figure is tagged
-            with what kind of number it is.
+            How the Gold Line ETAs are learned from real trips, how accurate they are on recent arrivals, and what the live
+            system is doing right now.
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -116,10 +126,13 @@ export function AnalyticsView() {
       <div className="flex gap-2.5 rounded-xl border border-violet-200 bg-violet-50/60 p-3.5 text-xs leading-relaxed text-violet-950">
         <Info className="mt-0.5 size-4 shrink-0" />
         <p>
-          <span className="font-semibold">No real-world accuracy is claimed.</span> There is no live UTS GPS feed or real
-          arrival history in this build. Model results come from {evaluation.dataset.testRuns} held-out{" "}
-          <em>simulated</em> service windows ({evaluation.dataset.testSamples.toLocaleString()} predictions), split by run
-          so no simulated trip appears in both training and testing.
+          <span className="font-semibold">How ETAs are made.</span> The server records when each Gold Line bus really reaches
+          and leaves every stop (from the live TransLoc GPS feed), around the clock while it runs. Travel times start from
+          UVA&apos;s published GTFS schedule and move toward the recorded times as trips accumulate. Every ~10 minutes a
+          small network is retrained on recorded arrivals to correct the historical estimate. It is shown only when it beats
+          history alone on the most recent arrivals, which it never saw in training.
+          {status && !status.enabled && <span className="mt-1 block font-medium">Recording is off on this server: {status.reason}</span>}
+          {model?.error && <span className="mt-1 block font-medium">Couldn&apos;t load the latest model ({model.error}); using the last one received.</span>}
         </p>
       </div>
 
@@ -127,40 +140,33 @@ export function AnalyticsView() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
           kind="eval"
-          label="Neural net + context, test MAE"
-          value={o.nnContextMae?.toFixed(2) ?? "—"}
-          unit="min"
+          label="Recorded stop visits"
+          value={status ? status.stopEvents.toLocaleString() : "—"}
           sub={
-            <>
-              {lowerText(o.nnContextVsBaselinePct)} than the speed–distance baseline ({o.baselineMae?.toFixed(2)} min);{" "}
-              {lowerText(o.nnContextVsHistoricalPct)} than historical averages ({o.historicalAvgMae?.toFixed(2)} min).
-            </>
+            status
+              ? `${status.eventsLastHour} in the last hour. ${table?.recorded.segments.toLocaleString() ?? 0} stop-to-stop trips measured${table?.recorded.firstMs ? ` since ${new Date(table.recorded.firstMs).toLocaleDateString()}` : ""}.`
+              : "Waiting for the server…"
           }
         />
         <Stat
           kind="eval"
-          label="Effect of contextual features"
-          value={pctText(o.contextVsNoContextPct)}
-          sub={
-            <>
-              MAE {o.nnNoContextMae?.toFixed(2)} → {o.nnContextMae?.toFixed(2)} min on the same test runs when traffic,
-              weather, events and rider reports are added.
-            </>
-          }
+          label="Recorded arrivals for training"
+          value={status ? status.samples.toLocaleString() : "—"}
+          sub={status ? `${status.samplesLastHour} in the last hour, ${status.openSamples} waiting for their bus to arrive.` : "Waiting for the server…"}
         />
         <Stat
-          kind="session"
-          label="This session: prediction MAE"
-          value={sessNN !== null ? sessNN.toFixed(2) : "—"}
-          unit={sessNN !== null ? "min" : undefined}
+          kind="eval"
+          label={`Error of the shown ETA (${metrics?.shown === "learned" ? "learned" : "historical"})`}
+          value={minText(shownScore)}
+          unit={shownScore ? "min" : undefined}
           sub={
-            errs.length ? (
+            shownScore ? (
               <>
-                Baseline {sessBase?.toFixed(2)} min · no-context NN {sessNoCtx?.toFixed(2)} min · {errs.length.toLocaleString()} predictions
-                checked against simulated arrivals.
+                Mean absolute error on the latest {shownScore.n.toLocaleString()} recorded arrivals.
+                {gainVsSchedule !== null && ` ${Math.abs(gainVsSchedule).toFixed(0)}% ${gainVsSchedule >= 0 ? "lower" : "higher"} than the published schedule.`}
               </>
             ) : (
-              "Collecting… Predictions are scored when the bus actually reaches the stop (try 15× speed)."
+              metrics?.note ?? "Not scored yet: needs recorded arrivals."
             )
           }
         />
@@ -169,109 +175,132 @@ export function AnalyticsView() {
           label="Error-reduction target"
           value=">60%"
           sub={
-            <>
-              Measured on synthetic data: {o.nnContextVsBaselinePct}% vs the speed–distance baseline, {o.nnContextVsHistoricalPct}% vs
-              historical averages. Not validated on real UVA trips.
-            </>
+            gainVsBaseline !== null
+              ? `Now ${gainVsBaseline.toFixed(0)}% vs the speed–distance formula on recorded arrivals.`
+              : "Scored against the speed–distance formula once enough arrivals are recorded."
           }
         />
       </div>
 
       <Card
         kind="eval"
-        title="Error by prediction horizon"
-        description="Mean absolute error (minutes) on held-out simulated runs, grouped by how far ahead the arrival was. Lower is better."
+        title="Accuracy on the most recent recorded arrivals"
+        description="Mean absolute error (minutes) of each estimate on the same held-out arrivals: the newest 20% of recordings, never used to build the history or train the model. Lower is better."
       >
-        <ChartOrTable
-          legend={MODEL_SERIES}
-          chart={<HorizonChart data={horizonData} />}
-          table={
+        {metrics && scores?.historical ? (
+          <>
+            <ul className="space-y-2">
+              {scoreRows.map((r) => (
+                <li key={r.key} className="grid grid-cols-[minmax(0,190px)_1fr_64px] items-center gap-3 text-xs">
+                  <span className={cn("text-foreground/80", metrics.shown === r.key && "font-semibold text-navy")}>
+                    {r.label}
+                    {metrics.shown === r.key && <span className="ml-1.5 rounded bg-orange-50 px-1 py-px text-[10px] text-orange-600">shown</span>}
+                  </span>
+                  <span className="h-2.5 overflow-hidden rounded-full bg-muted">
+                    {r.score && <span className="block h-full rounded-full" style={{ width: `${(r.score.maeMin / maxMae) * 100}%`, background: r.color }} />}
+                  </span>
+                  <span className="text-right font-medium text-navy tabular-nums">{r.score ? `${r.score.maeMin.toFixed(2)} min` : "—"}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+              {metrics.note} Fitted {whenText(metrics.fittedAt)} on {metrics.trainSamples.toLocaleString()} training and{" "}
+              {metrics.valSamples.toLocaleString()} held-out arrivals.
+            </p>
+          </>
+        ) : (
+          <Empty>{metrics?.note ?? "No recorded arrivals yet. Scores appear once the server has recorded enough Gold Line trips."}</Empty>
+        )}
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <Card
+          kind="eval"
+          className="lg:col-span-3"
+          title="Recorded vs scheduled stop-to-stop times"
+          description="Seconds from arriving at a stop to arriving at the next (at driver-break stops, from leaving). Recorded times are recency-weighted and start from the schedule, so segments with few trips stay close to it."
+        >
+          {recordedSegments.length ? (
             <Table
-              head={["Horizon", "Samples", ...MODEL_SERIES.map((s) => s.label)]}
-              rows={horizonData.map((h) => [h.label, h.n.toLocaleString(), ...MODEL_SERIES.map((s) => fmt(h[s.key]))])}
+              head={["Segment", "Trips", "Schedule", "Recorded", "Difference"]}
+              rows={recordedSegments.slice(0, 10).map((r) => [
+                <span key="s" className="block max-w-64 truncate" title={`${r.from} → ${r.to}`}>
+                  {r.from.replace(/^.*@ /, "")} → {r.to.replace(/^.*@ /, "")}
+                </span>,
+                r.trips.toFixed(0),
+                `${r.schedule.toFixed(0)} s`,
+                `${r.recorded.toFixed(0)} s`,
+                <span key="d" className={cn("font-medium", r.diff > 0 ? "text-red-700" : "text-emerald-700")}>
+                  {r.diff > 0 ? "+" : "−"}
+                  {Math.abs(r.diff).toFixed(0)} s
+                </span>,
+              ])}
             />
-          }
-        />
-      </Card>
+          ) : (
+            <Empty>No trips recorded yet: every segment uses UVA&apos;s published GTFS schedule.</Empty>
+          )}
+          {table && (
+            <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+              {recordedSegments.length ? `Largest differences of ${recordedSegments.length} recorded segments. ` : ""}
+              Scheduled loop {(table.schedule.reduce((a, b) => a + b, 0) / 60).toFixed(1)} min, recorded{" "}
+              {(table.overall.meanSec.reduce((a, b) => a + b, 0) / 60).toFixed(1)} min (driver breaks excluded).
+              {table.layovers.some((l) => l.n > 0) &&
+                ` Median recorded breaks: ${table.layovers
+                  .filter((l) => l.n > 0)
+                  .map((l) => `${route.stops[l.stop].name.replace(/^.*@ /, "")} ${formatDuration(l.medianSec)} (${l.n})`)
+                  .join(", ")}.`}{" "}
+              Schedule source: {table.scheduleSource}.
+            </p>
+          )}
+        </Card>
 
-      <Card
-        kind="eval"
-        title="Does context help? Results by condition"
-        description="Same held-out runs for both networks. A positive change means contextual inputs reduced error; negative means they hurt."
-      >
-        <Table
-          head={["Condition", "Samples", "Baseline", "NN, no context", "NN + context", "Context change"]}
-          rows={evaluation.byCondition.map((c) => [
-            c.label,
-            c.n.toLocaleString(),
-            fmt(c.baselineMae),
-            fmt(c.nnNoContextMae),
-            fmt(c.nnContextMae),
-            <span key="d" className={cn("font-medium", (c.contextVsNoContextPct ?? 0) >= 0 ? "text-emerald-700" : "text-red-700")}>
-              {c.contextVsNoContextPct === null ? "—" : `${c.contextVsNoContextPct >= 0 ? "−" : "+"}${Math.abs(c.contextVsNoContextPct).toFixed(1)}% error`}
-            </span>,
-          ])}
-        />
-        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-          Architecture: {evaluation.model.architecture}. Calibrated 10–90% range covered{" "}
-          {(evaluation.intervalCoverage10to90 * 100).toFixed(0)}% of test arrivals (target 80%). Trained{" "}
-          {CONTEXT_MODEL ? CONTEXT_MODEL.training.trainedAt.slice(0, 10) : "—"} on{" "}
-          {evaluation.dataset.trainSamples.toLocaleString()} synthetic samples. Re-run with <code className="rounded bg-muted px-1">npm run train</code>.
-        </p>
-      </Card>
-
-      <Card
-        kind="eval"
-        title="Demo scenarios, scored the way the app scores them"
-        description="Each row is a 2-hour simulated run of the exact presenter scenario: a prediction every 30 s for every stop, checked when the bus arrives. One scenario per row with four buses, so these are noisier than the held-out test above."
-      >
-        <Table
-          head={["Scenario", "Predictions", "Baseline", "Historical avg", "NN, no context", "NN + context"]}
-          rows={demoScenarios.rows.map((r) => {
-            const best = Math.min(r.baseline, r.historical, r.nnNoContext, r.nnContext);
-            const cell = (v: number) => (
-              <span className={cn(v === best && "font-semibold text-navy")}>{v.toFixed(2)}</span>
-            );
-            return [r.scenario, r.n.toLocaleString(), cell(r.baseline), cell(r.historical), cell(r.nnNoContext), cell(r.nnContext)];
-          })}
-        />
-        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-          Bold = lowest error in the row.{" "}
-          {contextLosses.length
-            ? `Contextual features do not win every scenario: the no-context network is more accurate in ${contextLosses.join("; ")}. We report this rather than hide it. `
-            : "The context model has the lowest error of the two networks in every scenario. "}
-          {histWins.length
-            ? `The schedule-aware historical average beats both networks in ${histWins.join("; ")}. `
-            : ""}
-          Regenerate with{" "}
-          <code className="rounded bg-muted px-1">npm run evaluate</code>.
-        </p>
-      </Card>
+        <Card kind="session" className="lg:col-span-2" title="Continuous training" description="Each refit rebuilds the history table and keeps training the correction network from its last weights.">
+          {status?.fitLog.length ? (
+            <Table
+              head={["When", "Arrivals", "History", "Learned", "Shown"]}
+              rows={status.fitLog.slice(0, 8).map((f) => [
+                whenText(f.at),
+                f.samples.toLocaleString(),
+                f.historicalMae === null ? "—" : f.historicalMae.toFixed(2),
+                f.learnedMae === null ? "—" : f.learnedMae.toFixed(2),
+                f.shown,
+              ])}
+              minWidth={360}
+            />
+          ) : (
+            <Empty>{status?.fitting ? "Fitting now…" : "No refits yet on this server."}</Empty>
+          )}
+          <p className="mt-3 text-[11px] text-muted-foreground">
+            {status?.dataDir ? `Data folder: ${status.dataDir}` : ""}
+            {status?.lastFitError ? ` Last refit failed: ${status.lastFitError}` : ""}
+          </p>
+        </Card>
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <Card kind="session" title="Traffic impact over time" className="lg:col-span-2" description="Effective congestion index by corridor (0 = free flow, 1 = severe), including demo-triggered congestion and events.">
+        <Card kind="session" title="Traffic impact over time" className="lg:col-span-2" description="Effective congestion index by corridor (0 = free flow, 1 = severe), as fed to the model.">
           {congestionData.length > 1 ? (
             <ChartOrTable
               legend={CORRIDOR_SERIES}
               chart={<CongestionChart data={congestionData} />}
               table={
                 <Table
-                  head={["Sim time", "Emmet St", "Massie Rd", "Grounds"]}
+                  head={["Time", "Emmet St", "Massie Rd", "Grounds"]}
                   rows={congestionData.slice(-12).reverse().map((d) => [d.time, d.emmet.toFixed(2), d.massie.toFixed(2), d.grounds.toFixed(2)])}
                 />
               }
             />
           ) : (
-            <Empty>Recording… a point is added every 30 simulated seconds.</Empty>
+            <Empty>Recording… a point is added every 30 seconds while this tab is open.</Empty>
           )}
         </Card>
 
         <Card kind="session" title="Live system health">
           <dl className="space-y-3 text-sm">
-            <Metric label="Active shuttles" value={sim ? `${sim.vehicles.length} simulated` : "—"} />
+            <Metric label="Active shuttles" value={sim ? `${sim.vehicles.length} live` : "—"} />
             <Metric label="Mean GPS data age" value={freshness.length ? `${(freshness.reduce((a, b) => a + b, 0) / freshness.length).toFixed(1)} s` : "—"} />
             <Metric label="Oldest GPS fix" value={freshness.length ? `${Math.max(...freshness).toFixed(0)} s` : "—"} />
-            <Metric label="ETAs from neural net" value={allPreds.length ? `${(nnShare * 100).toFixed(0)}%` : "—"} />
+            <Metric label="ETAs from learned model" value={allPreds.length ? `${(learnedShare * 100).toFixed(0)}%` : "—"} />
           </dl>
           <div className="mt-4">
             <div className="mb-1.5 text-xs text-muted-foreground">Prediction confidence (all stops, now)</div>
@@ -307,14 +336,14 @@ export function AnalyticsView() {
               ])}
             />
           ) : (
-            <Empty>None yet. Use “Trigger extended stop” in the map&apos;s demo controls.</Empty>
+            <Empty>None detected this session.</Empty>
           )}
         </Card>
 
         <Card
           kind="session"
           title="Rider reports"
-          description="Stored only in this browser. Reports from the current session feed the model's “reports ahead” input for 20 simulated minutes."
+          description="Stored only in this browser. Reports on a bus's path in the last 20 minutes are shown on its arrival card; they don't change the ETA."
         >
           <ul className="space-y-1.5">
             {reportCounts.map((c) => (
@@ -362,10 +391,6 @@ export function AnalyticsView() {
   );
 }
 
-function fmt(v: unknown) {
-  return typeof v === "number" ? v.toFixed(2) : "—";
-}
-
 function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
@@ -379,10 +404,10 @@ function Empty({ children, className }: { children: React.ReactNode; className?:
   return <div className={cn("rounded-lg border border-dashed px-4 py-6 text-center text-xs text-muted-foreground", className)}>{children}</div>;
 }
 
-function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
+function Table({ head, rows, minWidth = 520 }: { head: string[]; rows: React.ReactNode[][]; minWidth?: number }) {
   return (
     <div className="-mx-1 overflow-x-auto">
-      <table className="w-full min-w-[520px] text-left text-xs">
+      <table className="w-full text-left text-xs" style={{ minWidth }}>
         <thead>
           <tr className="border-b text-muted-foreground">
             {head.map((h, i) => (

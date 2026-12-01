@@ -71,7 +71,7 @@ export function effectiveCongestion(ctx: ContextState, corridor: Corridor): numb
 }
 
 export const SOURCE_LABEL: Record<DataSource, string> = {
-  simulated: "Simulated",
+  simulated: "Estimate",
   "google-routes": "Google Routes",
   "open-meteo": "Open-Meteo",
   rider: "Rider reports",

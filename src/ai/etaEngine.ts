@@ -3,8 +3,8 @@ import { simulatedCongestion, type ContextState } from "@/lib/context";
 import type { RiderReport } from "@/lib/reports";
 import type { GpsFix } from "@/lib/sim/engine";
 import type { TelemetryFix } from "@/services/translocPoller";
+import { serviceClock } from "@/lib/service-clock";
 import { LAYOVER_GRACE_SEC, MIN_STATIONARY_SEC } from "./detection";
-import { drawScenario, simulateRun } from "./eta/dataset";
 import { observe, type VehicleObservation } from "./eta/observation";
 import { predictArrival, type EtaPrediction } from "./eta/predictor";
 
@@ -13,7 +13,8 @@ import { predictArrival, type EtaPrediction } from "./eta/predictor";
  *
  * One entry point from raw telemetry to rider-facing ETAs:
  *   TransLoc fixes (lat/lon/time) -> route position history -> GPS-only observation
- *   -> neural-network ETA (falls back to a formula) -> driver-break compensation + badges.
+ *   -> historical ETA from recorded trips (+ learned correction once it has proven itself)
+ *   -> driver-break compensation + badges.
  *
  * Driver breaks: on the Gold Line's Emmet St routing, drivers break at Barracks Road
  * Shopping Center (McDonald's) and Hereford Dr @ Runk Dining Hall, leaving on a
@@ -55,35 +56,29 @@ export function projectToRoute(lat: number, lon: number, hintS?: number): { s: n
   const best = candidates.reduce((a, c) => (c.offsetM < a.offsetM ? c : a));
   if (hintS === undefined) return { s: route.wrap(best.s), offsetM: best.offsetM };
   // Plausible positions: up to 1.5 km ahead of the last fix, or a few metres behind (GPS noise).
-  // That rules out the opposite carriageway; among the rest the closest match wins.
-  const plausible = candidates.filter((c) => {
-    const ahead = route.forwardDistance(hintS, c.s);
-    return ahead < 1500 || ahead > route.length - 30;
-  });
-  const nearest = plausible.length ? plausible.reduce((a, c) => (c.offsetM < a.offsetM ? c : a)) : best;
+  // Where the loop runs both ways along the same road (Arlington Blvd out and back, Massie Rd),
+  // both carriageways match equally well, so among near-equal matches the one the bus reaches
+  // first from its last position wins; otherwise it would jump to the far side of the loop.
+  const aheadOf = (c: { s: number }) => {
+    const a = route.forwardDistance(hintS, c.s);
+    return a > route.length - 30 ? a - route.length : a;
+  };
+  const plausible = candidates.filter((c) => aheadOf(c) < 1500);
+  const closest = plausible.length ? Math.min(...plausible.map((c) => c.offsetM)) : Infinity;
+  // Moving backwards is only GPS noise, so it costs more than the same distance forwards.
+  const cost = (c: { s: number }) => (aheadOf(c) >= 0 ? aheadOf(c) : -5 * aheadOf(c));
+  let nearest = best;
+  if (plausible.length) {
+    // Pick the carriageway, then the exact best match along it.
+    const branch = plausible.filter((c) => c.offsetM <= closest + 15).reduce((a, c) => (cost(c) < cost(a) ? c : a));
+    const near = (c: { s: number }) => Math.min(route.forwardDistance(branch.s, c.s), route.forwardDistance(c.s, branch.s)) < 60;
+    nearest = plausible.filter(near).reduce((a, c) => (c.offsetM < a.offsetM ? c : a));
+  }
   const pick = nearest.offsetM <= best.offsetM + 25 ? nearest : best;
   return { s: route.wrap(pick.s), offsetM: pick.offsetM };
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const clockFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/New_York",
-  hourCycle: "h23",
-  weekday: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
-
-/** Seconds after local midnight and weekday (0 = Sunday) in Charlottesville for an epoch time. */
-export function serviceClock(epochMs: number): { secondsOfDay: number; dayOfWeek: number } {
-  const parts = Object.fromEntries(clockFormat.formatToParts(new Date(epochMs)).map((p) => [p.type, p.value]));
-  const ms = epochMs % 1000;
-  return {
-    secondsOfDay: Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second) + (ms > 0 ? ms / 1000 : 0),
-    dayOfWeek: WEEKDAYS.indexOf(parts.weekday),
-  };
-}
+export { serviceClock };
 
 // ------------------------------------------------------------------ driver breaks
 
@@ -160,7 +155,8 @@ export interface PredictOptions {
 }
 
 export interface EtaEngineOptions {
-  useNeuralNet?: boolean;
+  /** Use the learned correction when one is available (default true); false shows the historical estimate. */
+  useLearnedModel?: boolean;
   /** Fixes farther than this from the route are ignored (m). */
   maxOffRouteM?: number;
   /** Fixes kept per vehicle. */
@@ -179,14 +175,14 @@ export function defaultContext(now: number, weekend: boolean): ContextState {
 }
 
 export class EtaEngine {
-  useNeuralNet: boolean;
+  useLearnedModel: boolean;
   readonly maxOffRouteM: number;
   readonly historyLimit: number;
   private histories = new Map<string, GpsFix[]>();
   private dayOfWeek: number | null = null;
 
   constructor(opts: EtaEngineOptions = {}) {
-    this.useNeuralNet = opts.useNeuralNet ?? true;
+    this.useLearnedModel = opts.useLearnedModel ?? true;
     this.maxOffRouteM = opts.maxOffRouteM ?? 75;
     this.historyLimit = opts.historyLimit ?? 60;
   }
@@ -194,9 +190,11 @@ export class EtaEngine {
   /** Add TransLoc fixes. Off-route positions and repeated/out-of-order timestamps are dropped. */
   ingestTelemetry(fixes: TelemetryFix[]) {
     for (const f of fixes) {
-      const history = this.histories.get(f.vehicleId) ?? [];
-      const last = history[history.length - 1];
+      let history = this.histories.get(f.vehicleId) ?? [];
       const clock = serviceClock(f.timestamp);
+      // Times are seconds after local midnight: a report hours "earlier" than the last one is a new day.
+      if (history.length && history[history.length - 1].t - clock.secondsOfDay > 6 * 3600) history = [];
+      const last = history[history.length - 1];
       if (last && clock.secondsOfDay <= last.t) continue;
       const p = projectToRoute(f.lat, f.lon, last?.s);
       if (p.offsetM > this.maxOffRouteM) continue;
@@ -230,7 +228,7 @@ export class EtaEngine {
     const ctx = opts.ctx ?? defaultContext(now, weekend);
     const p = predictArrival(
       { obs, targetStop: stopIndex, ctx, now, weekend, reports: opts.reports ?? [], fleet: opts.fleet },
-      { useNeuralNet: this.useNeuralNet },
+      { useLearnedModel: this.useLearnedModel },
     );
     return correct(p, detectDriverBreak(obs, now));
   }
@@ -272,40 +270,4 @@ export function correct(p: EtaPrediction, rawBreak: DriverBreakStatus): Correcte
     breakCompensationSec,
     badges,
   };
-}
-
-// ------------------------------------------------------------------ evaluation
-
-export interface HeldOutResult {
-  runs: number;
-  samples: number;
-  /** Displayed (corrected) ETA. */
-  maeMin: number;
-  /** Speed-distance formula (ignores breaks). */
-  baselineMaeMin: number;
-  /** Historical segment times + expected breaks (schedule-like). */
-  historicalMaeMin: number;
-}
-
-/**
- * Score the engine on freshly simulated service windows that the model never saw
- * (use a `baseSeed` different from training). Synthetic data only.
- */
-export function evaluateHeldOut({ runs, baseSeed, useNeuralNet = true }: { runs: number; baseSeed: number; useNeuralNet?: boolean }): HeldOutResult {
-  const engine = new EtaEngine({ useNeuralNet });
-  let n = 0;
-  let err = 0;
-  let errBase = 0;
-  let errHist = 0;
-  for (let i = 0; i < runs; i++) {
-    for (const s of simulateRun(drawScenario(i, baseSeed)).samples) {
-      const eta = engine.predictFor(s.obs, s.targetStop, s.now, { ctx: s.ctx, reports: s.reports, weekend: s.weekend, fleet: s.fleet });
-      err += Math.abs(eta.etaSec - s.actualSec);
-      errBase += Math.abs(eta.baselineSec - s.actualSec);
-      errHist += Math.abs(eta.typicalSec - s.actualSec);
-      n++;
-    }
-  }
-  const mae = (e: number) => (n ? e / n / 60 : NaN);
-  return { runs, samples: n, maeMin: mae(err), baselineMaeMin: mae(errBase), historicalMaeMin: mae(errHist) };
 }

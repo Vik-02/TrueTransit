@@ -5,8 +5,8 @@ import { toast } from "sonner";
 import { Megaphone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { route } from "@/lib/route";
-import { getController } from "@/lib/sim/store";
-import type { Snapshot } from "@/lib/sim/controller";
+import { getController } from "@/lib/live/store";
+import type { Snapshot } from "@/lib/live/controller";
 import { categorizeDescription, REPORT_CATEGORIES, type ReportCategory } from "@/lib/reports";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,10 +16,10 @@ import { Button } from "@/components/ui/button";
 
 const NOT_SURE = "unknown";
 
-export function ReportDialog({ sim, selectedStop }: { sim: Snapshot; selectedStop: number }) {
+export function ReportDialog({ sim, selectedStop }: { sim: Snapshot; selectedStop: number | null }) {
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<ReportCategory | null>(null);
-  const [stop, setStop] = useState<string>(String(selectedStop));
+  const [stop, setStop] = useState<string>(selectedStop === null ? NOT_SURE : String(selectedStop));
   const [vehicle, setVehicle] = useState<string>(NOT_SURE);
   const [description, setDescription] = useState("");
 
@@ -28,7 +28,7 @@ export function ReportDialog({ sim, selectedStop }: { sim: Snapshot; selectedSto
   const onOpenChange = (o: boolean) => {
     setOpen(o);
     if (o) {
-      setStop(String(selectedStop));
+      setStop(selectedStop === null ? NOT_SURE : String(selectedStop));
       setCategory(null);
       setVehicle(NOT_SURE);
       setDescription("");

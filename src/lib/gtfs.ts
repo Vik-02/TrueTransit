@@ -252,3 +252,86 @@ export function serviceStatus(schedule: GoldSchedule, dayOfWeek: number, seconds
   }
   return { inService: current !== null, current, next: current ? null : next };
 }
+
+export interface ScheduledSegments {
+  /**
+   * Scheduled seconds from arriving at stop i to arriving at stop i+1 (wrapping to stop 0),
+   * normal dwell at stop i included. Same shape as the learned segment table.
+   */
+  meanSec: number[];
+  /** Where each segment's time came from: a timed GTFS stop pair, or the line's scheduled pace × distance. */
+  basis: ("gtfs-pair" | "gtfs-pace")[];
+  /** Scheduled moving pace on this route (s per metre) and dwell per stop (s). */
+  paceSecPerM: number;
+  dwellSec: number;
+  routeId: string;
+}
+
+/**
+ * Scheduled stop-to-stop times from the feed's stop_times.txt. A segment whose two stops
+ * appear back to back in any timed trip (any route: the Gold Line's detour stops are only
+ * timed on other lines' trips) takes the median scheduled time; the rest use the route's
+ * scheduled pace times the distance along the shape, plus the scheduled dwell.
+ */
+export function extractScheduledSegments(
+  files: GtfsFiles,
+  routeId: string,
+  stops: { gtfsStopId: string; distanceAlongM: number }[],
+  routeLengthM: number,
+): ScheduledSegments {
+  const routeOf = new Map(table(files, "trips.txt").map((t) => [t.trip_id, t.route_id]));
+  const byTrip = new Map<string, { seq: number; arr: number; dep: number; stop: string }[]>();
+  for (const st of table(files, "stop_times.txt")) {
+    if (!st.arrival_time) continue;
+    const list = byTrip.get(st.trip_id) ?? [];
+    list.push({ seq: Number(st.stop_sequence), arr: toSec(st.arrival_time), dep: toSec(st.departure_time || st.arrival_time), stop: st.stop_id });
+    byTrip.set(st.trip_id, list);
+  }
+  const pairs = new Map<string, number[]>();
+  let routeMoveSec = 0;
+  let routeDwellSec = 0;
+  let routeDwellN = 0;
+  const dist = new Map(stops.map((s) => [s.gtfsStopId, s.distanceAlongM]));
+  let routeMoveM = 0;
+  for (const [tripId, list] of byTrip) {
+    list.sort((a, b) => a.seq - b.seq);
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1];
+      const b = list[i];
+      const sec = b.arr - a.arr;
+      if (sec <= 0 || sec > 30 * 60) continue;
+      const key = `${a.stop}>${b.stop}`;
+      (pairs.get(key) ?? pairs.set(key, []).get(key)!).push(sec);
+      if (routeOf.get(tripId) === routeId && dist.has(a.stop) && dist.has(b.stop)) {
+        const d = (dist.get(b.stop)! - dist.get(a.stop)! + routeLengthM) % routeLengthM;
+        if (d > 0) {
+          routeMoveSec += b.arr - a.dep;
+          routeMoveM += d;
+          routeDwellSec += a.dep - a.arr;
+          routeDwellN++;
+        }
+      }
+    }
+  }
+  const paceSecPerM = routeMoveM > 0 ? routeMoveSec / routeMoveM : 1 / 6.5;
+  const dwellSec = routeDwellN > 0 ? routeDwellSec / routeDwellN : 10;
+  const median = (xs: number[]) => {
+    const s = [...xs].sort((x, y) => x - y);
+    return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+  };
+  const meanSec: number[] = [];
+  const basis: ScheduledSegments["basis"] = [];
+  stops.forEach((a, i) => {
+    const b = stops[(i + 1) % stops.length];
+    const timed = pairs.get(`${a.gtfsStopId}>${b.gtfsStopId}`);
+    if (timed?.length) {
+      meanSec.push(+median(timed).toFixed(1));
+      basis.push("gtfs-pair");
+    } else {
+      const d = (b.distanceAlongM - a.distanceAlongM + routeLengthM) % routeLengthM;
+      meanSec.push(+(d * paceSecPerM + dwellSec).toFixed(1));
+      basis.push("gtfs-pace");
+    }
+  });
+  return { meanSec, basis, paceSecPerM: +paceSecPerM.toFixed(4), dwellSec: +dwellSec.toFixed(1), routeId };
+}

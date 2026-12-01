@@ -1,20 +1,31 @@
 import { route } from "@/lib/route";
 import { baselineEtaSec, remainingDistance } from "./baseline";
-import { buildFeatures, layoverOutlook, reportsAhead, trafficAhead, typicalTravelSec, type FeatureInputs, type LayoverOutlook } from "./features";
-import { predictMinutes, validateModel, type EtaModelFile } from "./mlp";
-import contextModelJson from "./models/eta-context.json";
-import noContextModelJson from "./models/eta-nocontext.json";
+import {
+  buildFeatures,
+  historicalTravelSec,
+  layoverOutlook,
+  reportsAhead,
+  historyAt,
+  trafficAhead,
+  type FeatureInputs,
+  type LayoverOutlook,
+} from "./features";
+import { predictMinutes, type CalibrationBucket, type EtaModelFile } from "./mlp";
+import { getActiveModel } from "./active-model";
 
 /**
- * In-app ETA inference. The displayed ETA is the neural network's output
- * (context model). If the model is missing/invalid, errors, or is switched off
- * in demo controls, the baseline formula is used and labelled as a fallback.
+ * In-app ETA inference, from recorded Gold Line history.
+ *
+ *   historical = recorded segment times for this hour (starting from the GTFS schedule)
+ *                + expected driver breaks on the way
+ *   learned    = historical + a correction learned continuously from recorded arrivals
+ *
+ * The learned correction is shown only once the server has found it more accurate than the
+ * historical estimate on held-out recorded trips; otherwise the historical estimate is shown.
+ * If the model cannot be evaluated at all, the speed–distance formula is the fallback.
  */
 
-export const CONTEXT_MODEL: EtaModelFile | null = validateModel(contextModelJson) ? contextModelJson : null;
-export const NO_CONTEXT_MODEL: EtaModelFile | null = validateModel(noContextModelJson) ? noContextModelJson : null;
-
-export type PredictionMethod = "neural-net" | "baseline-fallback";
+export type PredictionMethod = "learned" | "historical" | "baseline-fallback";
 export type Confidence = "high" | "medium" | "low";
 export type DelayStatus = "on-time" | "minor-delay" | "delayed";
 
@@ -29,19 +40,19 @@ export interface EtaPrediction {
   fallbackReason: string | null;
   confidence: Confidence;
   confidenceReasons: string[];
-  /** Raw model outputs for transparency and comparison. */
-  nnContextSec: number | null;
-  nnNoContextSec: number | null;
+  /** Historical estimate + learned correction, when a learned model is in use. */
+  learnedSec: number | null;
+  /** Published GTFS schedule times + expected breaks (what the history table started from). */
+  scheduleSec: number;
   baselineSec: number;
-  /** Typical travel time: historical segment averages + expected layover rests. */
+  /** Historical estimate: recorded segment times + expected layover rests. */
   typicalSec: number;
   /** Driver layover info: resting now, and rests expected before reaching the stop. */
   layover: LayoverOutlook;
   delaySec: number;
   delayStatus: DelayStatus;
-  /** NN(context) - NN(no context): how much contextual inputs moved this prediction. */
-  contextEffectSec: number | null;
   trafficAhead: number;
+  /** Recent rider reports on this trip (shown as notes; not a model input). */
   reportsMatched: number;
   remainingM: number;
   stopsAway: number;
@@ -52,59 +63,64 @@ export interface EtaPrediction {
 
 const MAX_BUS_SPEED = 14; // m/s; an ETA can never be faster than this.
 
-function bucketFor(model: EtaModelFile, minutes: number) {
-  return model.calibration.find((c) => minutes <= c.maxMin) ?? model.calibration[model.calibration.length - 1];
+function bucketFor(calibration: CalibrationBucket[], minutes: number) {
+  return calibration.find((c) => minutes <= c.maxMin) ?? calibration[calibration.length - 1];
 }
 
-/** Model output in minutes of travel time (adds the typical time back for correction models). */
-function modelMinutes(model: EtaModelFile, features: number[], typicalSec: number): number {
-  const y = predictMinutes(model, features);
-  return model.target === "residual-typical" ? typicalSec / 60 + y : y;
+/** Learned travel time (s): the historical estimate plus the model's correction. */
+function learnedSec(model: EtaModelFile, inp: FeatureInputs, typicalSec: number): number {
+  const y = predictMinutes(model, buildFeatures(inp));
+  return model.target === "residual-typical" ? typicalSec + y * 60 : y * 60;
 }
 
-export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean }): EtaPrediction {
+export function predictArrival(inp: FeatureInputs, opts: { useLearnedModel: boolean }): EtaPrediction {
   const { obs, targetStop } = inp;
+  const bundle = getActiveModel();
+  const table = inp.table ?? bundle.table;
+  const hist = historyAt(inp.now, table);
   const remainingM = remainingDistance(obs.s, targetStop);
   const baselineSec = baselineEtaSec(obs, targetStop);
-  const typicalSec = typicalTravelSec(obs, targetStop, inp.now, inp.fleet);
-  const layover = layoverOutlook(obs, targetStop, inp.now, inp.fleet);
+  const layover = layoverOutlook(obs, targetStop, inp.now, inp.fleet, hist);
+  const breakSec = layover.currentWaitSec + layover.aheadWaitSec;
+  const typicalSec = historicalTravelSec(obs.s, targetStop, hist.segs) + breakSec;
+  const scheduleSec = historicalTravelSec(obs.s, targetStop, table.schedule) + breakSec;
   const boarding = obs.stationaryStop === targetStop && obs.stationarySec > 0;
   const physicalMin = Math.max(0, remainingM / MAX_BUS_SPEED - obs.freshnessSec);
 
-  let method: PredictionMethod = "baseline-fallback";
+  let method: PredictionMethod = "historical";
   let fallbackReason: string | null = null;
-  let nnContextSec: number | null = null;
-  let nnNoContextSec: number | null = null;
+  let learned: number | null = null;
 
-  if (!opts.useNeuralNet) fallbackReason = "Neural network turned off in demo controls";
-  else if (!CONTEXT_MODEL) fallbackReason = "Model weights unavailable";
-  else {
+  if (opts.useLearnedModel && bundle.residual) {
     try {
-      const m = modelMinutes(CONTEXT_MODEL, buildFeatures(inp, true), typicalSec);
+      const m = learnedSec(bundle.residual, { ...inp, table }, typicalSec);
       if (!Number.isFinite(m)) throw new Error("non-finite output");
-      nnContextSec = Math.max(physicalMin, m * 60);
-      method = "neural-net";
-      if (NO_CONTEXT_MODEL) {
-        const n = modelMinutes(NO_CONTEXT_MODEL, buildFeatures(inp, false), typicalSec);
-        if (Number.isFinite(n)) nnNoContextSec = Math.max(physicalMin, n * 60);
-      }
+      learned = Math.max(physicalMin, m);
+      method = "learned";
     } catch (e) {
-      fallbackReason = `Model inference failed (${(e as Error).message})`;
+      fallbackReason = `Learned model failed (${(e as Error).message}); showing the historical estimate`;
     }
   }
+  if (method === "historical" && !Number.isFinite(typicalSec)) {
+    method = "baseline-fallback";
+    fallbackReason = "Historical times unavailable";
+  }
 
-  const etaSec = boarding ? 0 : method === "neural-net" ? nnContextSec! : Math.max(physicalMin, baselineSec);
+  const shownSec = method === "learned" ? learned! : method === "historical" ? typicalSec : baselineSec;
+  const etaSec = boarding ? 0 : Math.max(physicalMin, shownSec);
 
-  // Uncertainty band: calibrated residual quantiles from validation runs (NN), or a coarse heuristic (fallback).
+  // Uncertainty band: error quantiles of the shown estimate on held-out recorded trips,
+  // or a coarse heuristic until enough trips are recorded.
+  const calibration = method !== "baseline-fallback" ? bundle.calibration : null;
   let lowSec: number;
   let highSec: number;
-  if (method === "neural-net" && CONTEXT_MODEL) {
-    const b = bucketFor(CONTEXT_MODEL, etaSec / 60);
+  if (calibration) {
+    const b = bucketFor(calibration, etaSec / 60);
     lowSec = etaSec + b.q10 * 60;
     highSec = etaSec + b.q90 * 60;
   } else {
-    lowSec = etaSec * 0.75 - 30;
-    highSec = etaSec * 1.35 + 60;
+    lowSec = etaSec * 0.8 - 30;
+    highSec = etaSec * 1.3 + 60;
   }
   // Stale GPS widens the band: the bus may have moved since the last fix.
   if (obs.freshnessSec > 15) {
@@ -140,6 +156,10 @@ export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean
     score += 2;
     confidenceReasons.push(layover.currentStop !== null ? "Bus still parked after its expected departure" : "Bus stationary longer than usual");
   }
+  if (table.recorded.segments === 0) {
+    score += 1;
+    confidenceReasons.push("No recorded trips yet: based on the published schedule");
+  }
   if (method === "baseline-fallback") {
     score += 1;
     confidenceReasons.push("Using fallback formula");
@@ -160,14 +180,13 @@ export function predictArrival(inp: FeatureInputs, opts: { useNeuralNet: boolean
     fallbackReason,
     confidence,
     confidenceReasons,
-    nnContextSec,
-    nnNoContextSec,
+    learnedSec: learned,
+    scheduleSec,
     baselineSec,
     typicalSec,
     layover,
     delaySec,
     delayStatus,
-    contextEffectSec: nnContextSec !== null && nnNoContextSec !== null ? nnContextSec - nnNoContextSec : null,
     trafficAhead: trafficAhead(obs.s, targetStop, inp.ctx),
     reportsMatched: reports.matched.length,
     remainingM,

@@ -52,6 +52,11 @@ function endpointIcon(kind: "from" | "to") {
 }
 
 /** Every line on one map, with stations, live buses, and an optional trip highlighted. */
+/** Radius (px) around the selected stop that counts as tapping it. */
+const SELECTED_TAP_PX = 14;
+/** Furthest (px) from a stop's centre that a marker tap is matched to it. */
+const STOP_TAP_PX = 12;
+
 export default function NetworkMap({ net, vehicles, selectedStationId, onSelectStation, highlight, picking, onPick, resetViewKey = 0 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -60,10 +65,12 @@ export default function NetworkMap({ net, vehicles, selectedStationId, onSelectS
   const busMarkers = useRef(new Map<string, L.Marker>());
   const overlay = useRef<L.LayerGroup | null>(null);
   const halo = useRef<L.CircleMarker | null>(null);
-  const handlers = useRef({ onSelectStation, onPick, picking });
+  const handlers = useRef({ onSelectStation, onPick, picking, selectedStationId });
+  /** Map tap at a container point: start/end pick, or select/deselect the stop there. */
+  const tapAt = useRef<(e: L.LeafletMouseEvent, fallback: string | null) => void>(() => {});
   useEffect(() => {
-    handlers.current = { onSelectStation, onPick, picking };
-  }, [onSelectStation, onPick, picking]);
+    handlers.current = { onSelectStation, onPick, picking, selectedStationId };
+  }, [onSelectStation, onPick, picking, selectedStationId]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -88,6 +95,23 @@ export default function NetworkMap({ net, vehicles, selectedStationId, onSelectS
       lineLayers.current.set(line.id, layers);
     }
 
+    /**
+     * Which stop a tap at `p` means. Stops across the street from each other overlap, so the
+     * selected stop wins anywhere near it (tapping it again always deselects); otherwise the
+     * stop whose centre is closest, not whichever marker happens to be drawn on top.
+     */
+    const tappedStation = (p: L.Point): string | null => {
+      const selId = handlers.current.selectedStationId;
+      const sel = selId ? net.stationById.get(selId) : null;
+      if (sel && map.latLngToContainerPoint([sel.lat, sel.lon]).distanceTo(p) <= SELECTED_TAP_PX) return sel.id;
+      let best: { id: string; d: number } | null = null;
+      for (const s of net.stations) {
+        const d = map.latLngToContainerPoint([s.lat, s.lon]).distanceTo(p);
+        if (d <= STOP_TAP_PX && (!best || d < best.d)) best = { id: s.id, d };
+      }
+      return best?.id ?? null;
+    };
+
     halo.current = L.circleMarker(GROUNDS, { radius: 15, weight: 0, fillColor: "#e57200", fillOpacity: 0, interactive: false }).addTo(map);
     for (const st of net.stations) {
       const multi = st.lineIds.length > 1;
@@ -104,17 +128,25 @@ export default function NetworkMap({ net, vehicles, selectedStationId, onSelectS
           direction: "top",
           offset: [0, -6],
         })
-        .on("click", () => {
-          const h = handlers.current;
-          if (h.picking) h.onPick(st.lat, st.lon);
-          else h.onSelectStation(st.id);
+        .on("click", (e: L.LeafletMouseEvent) => {
+          if (handlers.current.picking) return handlers.current.onPick(st.lat, st.lon);
+          tapAt.current(e, st.id);
         })
         .addTo(map);
       stationLayers.current.set(st.id, m);
     }
     overlay.current = L.layerGroup().addTo(map);
+    tapAt.current = (e, fallback) => {
+      const h = handlers.current;
+      if (h.picking) return h.onPick(e.latlng.lat, e.latlng.lng);
+      const id = tappedStation(e.containerPoint) ?? fallback;
+      if (id) h.onSelectStation(id);
+    };
+    // Empty map: only a near miss of the selected stop counts (it deselects).
     map.on("click", (e: L.LeafletMouseEvent) => {
-      if (handlers.current.picking) handlers.current.onPick(e.latlng.lat, e.latlng.lng);
+      const h = handlers.current;
+      if (h.picking) return h.onPick(e.latlng.lat, e.latlng.lng);
+      if (h.selectedStationId && tappedStation(e.containerPoint) === h.selectedStationId) h.onSelectStation(h.selectedStationId);
     });
 
     const ro = new ResizeObserver(() => map.invalidateSize());
@@ -201,6 +233,8 @@ export default function NetworkMap({ net, vehicles, selectedStationId, onSelectS
       if (!m) {
         m = L.marker([v.lat, v.lon], { icon: busIcon(line.color), zIndexOffset: 1000, keyboard: false })
           .bindTooltip("", { className: "tt-tooltip", direction: "top", offset: [0, -16] })
+          // Buses wait at stops, on top of the stop marker: a tap there means the stop.
+          .on("click", (e: L.LeafletMouseEvent) => tapAt.current(e, null))
           .addTo(map);
         markers.set(key, m);
       }

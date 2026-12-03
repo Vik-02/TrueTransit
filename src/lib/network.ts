@@ -415,7 +415,8 @@ export function planTrips(
     });
   }
 
-  // Direct rides: best per run.
+  // Direct rides: best per run. Every stop near the destination is considered, not just
+  // the first one reached: staying on to a later stop often beats getting off early and walking.
   const direct = new Map<string, TripOption>();
   for (const b of boardings) {
     for (const a of rideFrom(net, b.run, b.i)) {
@@ -424,7 +425,6 @@ export function planTrips(
       const opt = finish([...start(b.stationId), ride(b.run, b.i, a)], st, a.at);
       const cur = direct.get(b.run.key);
       if (!cur || opt.arriveAt < cur.arriveAt || (opt.arriveAt === cur.arriveAt && opt.walkSec < cur.walkSec)) direct.set(b.run.key, opt);
-      break; // calls are in time order: the first destination reached is the earliest
     }
   }
   const bestDirect = Math.min(...[...direct.values()].map((o) => o.arriveAt));
@@ -436,13 +436,15 @@ export function planTrips(
       if (c.at < now || c.at > horizon || (!run.loop && i === run.calls.length - 1)) return;
       const st = stationAt(run, i);
       if (!st) return;
+      // Best place to get off: earliest arrival at the destination including the walk from the stop.
+      let best: { alight: Alight; destStation: string; doneAt: number } | null = null;
       for (const a of rideFrom(net, run, i)) {
         const ds = stationAt(run, a.idx);
-        if (ds && dest.has(ds) && ds !== st) {
-          (toDest.get(st) ?? toDest.set(st, []).get(st)!).push({ run, i, at: c.at, alight: a, destStation: ds });
-          break;
-        }
+        if (!ds || !dest.has(ds) || ds === st) continue;
+        const doneAt = a.at + dest.get(ds)! * 1000;
+        if (!best || doneAt < best.doneAt) best = { alight: a, destStation: ds, doneAt };
       }
+      if (best) (toDest.get(st) ?? toDest.set(st, []).get(st)!).push({ run, i, at: c.at, alight: best.alight, destStation: best.destStation });
     });
   }
   const transfer = new Map<string, TripOption>();

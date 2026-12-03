@@ -77,6 +77,23 @@ describe("arrivalsAtStation", () => {
 });
 
 describe("planTrips", () => {
+  it("stays on the bus to the destination instead of getting off early and walking", () => {
+    // d1 -> d2 -> d3 on one street; d2 is ~220 m (a short walk) before the destination d3.
+    const Q = (m: number): [number, number] => [38.05 + m / 111_320, -78.52];
+    const line: TransitLine = {
+      id: "uts-9", agency: "uts", sourceRouteId: "9", name: "Line D", color: "#123456",
+      paths: [[Q(0), Q(1500), Q(1720), [Q(1720)[0], -78.51], Q(0)]],
+      stops: [{ id: "d1", name: "D1", lat: Q(0)[0], lon: Q(0)[1] }, { id: "d2", name: "D2", lat: Q(1500)[0], lon: Q(1500)[1] }, { id: "d3", name: "D3", lat: Q(1720)[0], lon: Q(1720)[1] }],
+    };
+    const n = buildNetwork([line]);
+    const runs: Run[] = [{ lineId: "uts-9", key: "uts-9:bus", source: "truetransit", loop: true, calls: [{ stopId: "d1", at: s(60) }, { stopId: "d2", at: s(240) }, { stopId: "d3", at: s(300) }] }];
+    const stn = (id: string): Endpoint => ({ kind: "station", stationId: n.stationOf.get(memberKey("uts-9", id))! });
+    const { options } = planTrips(n, runs, stn("d1"), stn("d3"), NOW);
+    expect(options[0].legs.map((l) => l.kind)).toEqual(["ride"]);
+    expect(rides(options[0].legs)[0].toStopId).toBe("d3");
+    expect(options[0].arriveAt).toBe(s(300));
+  });
+
   it("finds a direct ride", () => {
     const { options } = planTrips(net, RUNS, at("uts-1", "a2"), at("uts-2", "b2"), NOW);
     expect(options).toHaveLength(1);

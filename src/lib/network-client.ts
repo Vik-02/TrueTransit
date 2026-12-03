@@ -98,8 +98,8 @@ export function useNetworkStatus(enabled = true): NetworkStatusState {
 }
 
 /**
- * Gold Line runs from TrueTransit's model (one per bus), keyed like TransLoc's runs so they
- * replace TransLoc's estimates for the same bus. Gold stops are matched to TransLoc's
+ * Gold Line runs from the browser's full Gold Line model (one per bus), keyed like the
+ * server's runs so they replace the server's all-lines ETAs for the same bus. Gold stops are matched to TransLoc's
  * route-67 stops by position (names drift: TransLoc renames and renumbers stops).
  */
 export function goldRuns(snapshot: Snapshot | null, goldLine: TransitLine | undefined): Run[] {
@@ -129,7 +129,7 @@ export function goldRuns(snapshot: Snapshot | null, goldLine: TransitLine | unde
   return [...byVehicle.values()];
 }
 
-/** All runs: TransLoc + CAT from the server, with TrueTransit's Gold Line runs taking precedence. */
+/** All runs: TrueTransit UTS ETAs + CAT from the server, with the browser's Gold Line runs taking precedence. */
 export function useRuns(status: NetworkStatus | null, gold: Snapshot | null, net: Network | null): Run[] {
   // The Gold snapshot republishes every second; rebuild runs at most every 5 s or when the
   // server status changes, so the planner doesn't churn.

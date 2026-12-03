@@ -202,23 +202,35 @@ describe("LineFeeds", () => {
     expect(calls).toBe(0);
   });
 
-  it("returns only this route's buses and TransLoc arrivals by stop", async () => {
+  it("returns only this route's buses with TrueTransit ETAs, never TransLoc's estimates", async () => {
     const now = 1_796_000_000_000;
-    const fetchImpl = (url: string) =>
-      url.includes("GetMapVehiclePoints")
+    const urls: string[] = [];
+    const fetchImpl = (url: string) => {
+      urls.push(url);
+      return url.includes("GetMapVehiclePoints")
         ? json([
             { VehicleID: 22, Name: "12532", RouteID: 68, Latitude: 38.03, Longitude: -78.51, Seconds: 4, GroundSpeed: 10, Heading: 90, IsOnRoute: true },
             { VehicleID: 44, Name: "17632", RouteID: 67, Latitude: 38.04, Longitude: -78.5, Seconds: 3, GroundSpeed: 0, Heading: 0, IsOnRoute: true },
           ])
-        : url.includes("GetStopArrivalTimes")
-          ? json([{ RouteStopId: 902, Times: [{ Seconds: 120, VehicleId: 22 }, { Seconds: 30, VehicleId: 38 }] }])
-          : Promise.reject(new Error("no catalog"));
-    const feeds = new LineFeeds({ env: {}, fetchImpl, now: () => now });
+        : Promise.reject(new Error("no catalog"));
+    };
+    const seen: string[][] = [];
+    const feeds = new LineFeeds({
+      env: {},
+      fetchImpl,
+      now: () => now,
+      predictor: (line, fixes, t) => {
+        seen.push(fixes.map((f) => f.vehicleId));
+        return [{ vehicleId: "22", stop: 0, stopId: line.stops[0].id, at: t + 90_000, method: "neural" }];
+      },
+    });
     const green = (await feeds.getCatalog()).lines.find((l) => l.id === "uts-68")!;
     const st = await feeds.getStatus(green);
     expect(st.status).toBe("live");
     expect(st.vehicles.map((v) => v.callName)).toEqual(["12532"]);
-    expect(st.arrivals["902"].map((a) => a.at - now)).toEqual([30_000, 120_000]);
+    expect(seen).toEqual([["22"]]);
+    expect(st.arrivals[green.stops[0].id]).toEqual([{ at: now + 90_000, vehicleId: "22", source: "truetransit" }]);
+    expect(urls.some((u) => u.includes("GetStopArrivalTimes"))).toBe(false);
   });
 });
 

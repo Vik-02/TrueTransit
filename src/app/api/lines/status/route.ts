@@ -2,8 +2,8 @@ import { connection, type NextRequest } from "next/server";
 import { lineFeeds } from "@/services/lineFeeds";
 
 /**
- * Upcoming arrivals for every stop of a line (`?id=`): TransLoc's own estimates plus live
- * bus positions for UTS lines, or the published timetable for CAT lines.
+ * Upcoming arrivals for every stop of a line (`?id=`): TrueTransit's ETAs plus live bus
+ * positions for UTS lines, or the published timetable for CAT lines.
  */
 export async function GET(request: NextRequest) {
   await connection();

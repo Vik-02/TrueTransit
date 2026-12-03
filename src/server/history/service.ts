@@ -10,6 +10,8 @@ import { getWeatherSnapshot } from "@/services/weather";
 import { getTrafficSnapshot } from "@/services/traffic";
 import { getVehiclePoller } from "../vehicle-poller";
 import { HistoryStore, historyDir } from "./store";
+import type { StopEvent } from "@/ai/history/stop-events";
+import type { LabeledSample } from "@/ai/history/samples";
 
 /**
  * Background history service: runs for as long as the server does (started from
@@ -129,6 +131,11 @@ class HistoryService {
 
   getBundle(): EtaModelBundle {
     return this.bundle;
+  }
+
+  /** Recorded Gold Line trips (also training data for the all-lines network), null when not recording. */
+  recorded(): { events: StopEvent[]; samples: LabeledSample[] } | null {
+    return this.store ? { events: this.store.events, samples: this.store.samples } : null;
   }
 
   private schedulePoll(ms: number) {

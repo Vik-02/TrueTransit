@@ -202,7 +202,7 @@ function Results({ net, plan, selected, onSelect, statusReady }: { net: Network;
         </div>
       )}
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Gold Line times are TrueTransit&apos;s AI ETAs, other UVA lines use TransLoc&apos;s live estimates, CAT uses its published timetable.
+        Every UVA line uses TrueTransit&apos;s AI ETAs (recorded trip history + neural network, from live GPS); CAT uses its published timetable.
         Walking assumes about 3 mph. Live estimates can change as buses move.
       </p>
     </div>
@@ -261,7 +261,7 @@ function OptionCard({ net, o, now, open, onClick }: { net: Network; o: TripOptio
       )}
       {open && rides.some((r) => r.lapEstimate) && (
         <p className="border-t bg-muted/30 px-3.5 pb-2.5 text-[11px] text-muted-foreground">
-          Arrival includes a full loop estimated from TransLoc&apos;s schedule, so it is less certain.
+          Arrival includes a full extra loop at the line&apos;s scheduled pace, so it is less certain.
         </p>
       )}
     </div>

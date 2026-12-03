@@ -32,9 +32,9 @@ const NOW = 1_796_000_000_000;
 const s = (sec: number) => NOW + sec * 1000;
 const RUNS: Run[] = [
   // Bus on line A, next passes: a2 in 1 min, a3 in 3 min, a1 in 5 min.
-  { lineId: "uts-1", key: "uts-1:bus1", label: "Bus 1", source: "transloc", loop: true, calls: [{ stopId: "a2", at: s(60) }, { stopId: "a3", at: s(180) }, { stopId: "a1", at: s(300) }] },
+  { lineId: "uts-1", key: "uts-1:bus1", label: "Bus 1", source: "truetransit", loop: true, calls: [{ stopId: "a2", at: s(60) }, { stopId: "a3", at: s(180) }, { stopId: "a1", at: s(300) }] },
   // Bus on line B: b1 in 8 min, b2 in 12 min.
-  { lineId: "uts-2", key: "uts-2:bus2", label: "Bus 2", source: "transloc", loop: true, calls: [{ stopId: "b1", at: s(480) }, { stopId: "b2", at: s(720) }] },
+  { lineId: "uts-2", key: "uts-2:bus2", label: "Bus 2", source: "truetransit", loop: true, calls: [{ stopId: "b1", at: s(480) }, { stopId: "b2", at: s(720) }] },
   // Scheduled CAT trip: c1 in 10 min, c2 in 15 min.
   { lineId: "cat-7", key: "cat-7:t1", headsign: "Outbound", source: "schedule", loop: false, calls: [{ stopId: "c1", at: s(600) }, { stopId: "c2", at: s(900) }] },
 ];

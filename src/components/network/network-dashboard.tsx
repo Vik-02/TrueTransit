@@ -231,10 +231,10 @@ function Overview({ net, busCount, liveStatus }: { net: Network; busCount: numbe
         {liveStatus === "disabled"
           ? "Live UTS data is turned off on this server."
           : liveStatus
-            ? `${busCount} UVA ${busCount === 1 ? "bus" : "buses"} reporting on TransLoc right now`
-            : "Connecting to TransLoc…"}
+            ? `${busCount} UVA ${busCount === 1 ? "bus" : "buses"} reporting live right now · TrueTransit AI ETAs`
+            : "Connecting to the live bus feed…"}
       </p>
-      <LineGroup title="UVA UTS · live on TransLoc" lines={uts} />
+      <LineGroup title="UVA UTS · live, AI ETAs" lines={uts} />
       <LineGroup title="CAT · timetable" lines={cat} />
     </div>
   );

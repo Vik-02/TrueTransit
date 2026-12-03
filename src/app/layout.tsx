@@ -12,7 +12,7 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 export const metadata: Metadata = {
   title: "TrueTransit · UVA buses",
   description:
-    "Live UVA bus tracking: every UTS line on TransLoc plus the CAT routes that serve Grounds, with AI-corrected Gold Line arrivals.",
+    "Live UVA bus tracking: every UTS line plus the CAT routes that serve Grounds, with AI arrival predictions learned from recorded trips.",
 };
 
 export const viewport: Viewport = {

@@ -3,8 +3,8 @@
  * station, and a small trip planner (direct rides and one-transfer trips, with short walks).
  *
  * Pure functions over the line catalog and "runs" (one bus or scheduled trip each, with
- * its upcoming time at each stop), so the same logic works for TrueTransit's Gold Line
- * ETAs, TransLoc's estimates and CAT's timetable.
+ * its upcoming time at each stop), so the same logic works for TrueTransit's live ETAs
+ * and CAT's timetable.
  */
 import type { LatLon, TransitLine } from "./lines";
 
@@ -170,7 +170,7 @@ export function buildNetwork(lines: TransitLine[]): Network {
 // ---------------------------------------------------------------------------------------
 // Runs and arrivals
 
-export type RunSource = "truetransit" | "transloc" | "schedule";
+export type RunSource = "truetransit" | "schedule";
 
 /** One bus (live) or one scheduled trip, with its upcoming time at each stop. */
 export interface Run {

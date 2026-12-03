@@ -22,9 +22,8 @@ const SOURCE: Record<RunSource, { label: string; cls: string; title: string }> =
   truetransit: {
     label: "TrueTransit AI",
     cls: "border-orange/30 bg-orange-50 text-orange-700",
-    title: "TrueTransit's ETA from recorded Gold Line trips and live GPS",
+    title: "TrueTransit's AI ETA: recorded trip history + neural network, from live GPS",
   },
-  transloc: { label: "Live", cls: "border-emerald-200 bg-emerald-50 text-emerald-800", title: "TransLoc's live arrival estimate" },
   schedule: { label: "Scheduled", cls: "border-slate-200 bg-slate-50 text-slate-600", title: "Published CAT timetable (no live data)" },
 };
 

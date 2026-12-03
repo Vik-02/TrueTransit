@@ -55,7 +55,7 @@ export function AppHeader() {
   const current = isAll ? ALL_LINES : lines.find((l) => l.id === lineId);
   const isGold = lineId === GOLD_LINE_ID;
   const groups = [
-    { label: "UVA UTS · on TransLoc", items: lines.filter((l) => l.agency === "uts") },
+    { label: "UVA UTS · live", items: lines.filter((l) => l.agency === "uts") },
     { label: "CAT · routes serving UVA", items: lines.filter((l) => l.agency === "cat") },
   ].filter((g) => g.items.length);
   const badge = isAll
@@ -68,7 +68,7 @@ export function AppHeader() {
       : {
           tone: "live" as const,
           label: "Live data",
-          tip: "UVA buses are live from TransLoc (Gold Line ETAs from TrueTransit's model). CAT times are the published timetable.",
+          tip: "UVA bus positions are live; every UTS arrival time is TrueTransit's AI prediction (recorded trip history + neural network), not TransLoc's estimate. CAT times are the published timetable.",
         }
     : !isGold
     ? current?.agency === "cat"
@@ -79,14 +79,14 @@ export function AppHeader() {
         }
       : {
           tone: "live" as const,
-          label: "TransLoc data",
-          tip: "Bus positions and arrival estimates come from the unofficial RideSystems feed behind UVA's public TransLoc tracker. TrueTransit's own ETA model covers the Gold Line only.",
+          label: "AI ETAs",
+          tip: "Arrival times are TrueTransit's own predictions: stop-to-stop times learned from recorded trips on this line, corrected by a neural network from live GPS. Only bus positions come from the unofficial feed behind UVA's public TransLoc tracker.",
         }
     : sim?.feed.connection === "live"
       ? {
           tone: "live" as const,
           label: "Live data",
-          tip: "Bus positions come from the unofficial RideSystems feed behind UVA's public tracker. Arrival times are TrueTransit's model, trained on simulated trips, not official UTS predictions.",
+          tip: "Bus positions come from the unofficial RideSystems feed behind UVA's public tracker. Arrival times are TrueTransit's model, learned from recorded Gold Line trips, not official UTS predictions.",
         }
       : sim?.feed.connection === "error"
         ? {

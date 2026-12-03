@@ -1,8 +1,8 @@
 # TrueTransit: live UVA buses
 
-TrueTransit is a bus-tracking web app for University of Virginia students. Pick any line from the header: **every UTS route currently on UVA's TransLoc map** (Gold, Green, Orange, Silver, Night Pilot, Purple, lot shuttles…) plus the **CAT routes that serve Grounds or UVA Health** (4, 5, 6, 7, 8, 9 and the Trolley). The **Gold Line** also gets arrival predictions built from **recorded departure and arrival times**: the server logs when every Gold Line bus really reaches and leaves each stop, and keeps retraining the prediction model from that history while it runs.
+TrueTransit is a bus-tracking web app for University of Virginia students. Pick any line from the header: **every UTS route currently on UVA's TransLoc map** (Gold, Green, Orange, Silver, Night Pilot, Purple, lot shuttles…) plus the **CAT routes that serve Grounds or UVA Health** (4, 5, 6, 7, 8, 9 and the Trolley). **Every UTS line gets TrueTransit's own arrival predictions** built from **recorded departure and arrival times**: the server logs when every bus really reaches and leaves each stop, builds per-line stop-to-stop travel times from that history, and keeps retraining a neural network that corrects them from live GPS. TransLoc's own arrival estimates are not used anywhere. The **Gold Line** additionally gets the full TrueTransit view (driver-break detection, ranges, per-stop cards).
 
-> **Live data only.** Bus positions come from the unofficial feed behind UVA's public TransLoc map; nothing on the map is simulated. Gold Line ETAs start from UVA's published GTFS schedule and move to recorded trip times as the server collects them (see [ETA prediction](#eta-prediction-from-recorded-history)). No public archive of UVA arrival history exists, so the app builds its own.
+> **Live data only.** Bus positions come from the unofficial feed behind UVA's public TransLoc map; nothing on the map is simulated. ETAs start from the published schedule and move to recorded trip times as the server collects them (see [ETA prediction](#eta-prediction-from-recorded-history) and [All-lines ETAs](#all-lines-etas)). No public archive of UVA arrival history exists, so the app builds its own.
 
 ---
 
@@ -39,10 +39,10 @@ This is the **unofficial, undocumented** RideSystems feed behind UVA's public li
 - Leaflet + OpenStreetMap map of the Gold Line with the 28 official stops (including the current Scott Stadium detour), direction chevrons, driver break points, zoom and fit-to-route controls, and a legend.
 - **All lines (default view)** (`src/components/network/`, `src/lib/network.ts`): every line on one map with live UTS buses.
   - **Stops & arrivals:** tap a stop (or search by stop or line name) to see every line that stops there and its next arrivals, plus nearby stops with their next bus. Stops shared by several lines are one station: the same TransLoc address, the same CAT stop, or stops within 20 m.
-  - **Plan a trip:** start from a stop, your location, or a point tapped on the map; end at a stop or a map point. Lists direct rides and one-transfer trips (≤200 m walk between stops, ≥1 min to make the connection), walking up to 400–500 m to a stop, sorted by arrival time, with the legs drawn on the map. Times: TrueTransit's AI ETAs for the Gold Line, TransLoc's estimates for other UTS lines (a full loop is added from TransLoc's scheduled segment times when the bus passes your destination before your stop), CAT's timetable. Live state comes from `/api/network/status` every 10 s.
+  - **Plan a trip:** start from a stop, your location, or a point tapped on the map; end at a stop or a map point. Lists direct rides and one-transfer trips (≤200 m walk between stops, ≥1 min to make the connection), walking up to 400–500 m to a stop, sorted by arrival time, with the legs drawn on the map. Times: TrueTransit's AI ETAs for every UTS line (a full loop at the line's scheduled pace is added when the bus passes your destination before your stop), CAT's timetable. Live state comes from `/api/network/status` every 10 s.
 - **Line picker** (header): every UTS line TransLoc currently lists (the server re-reads TransLoc's route list every 10 min, falling back to the bundled snapshot `src/data/lines-uts.json`), plus CAT routes with a stop within 200 m of a UTS stop. The choice is remembered per browser.
   - **Gold Line (route 67):** the full TrueTransit view below.
-  - **Other UTS lines:** route and stops from TransLoc, live buses, and **TransLoc's own** arrival estimates (`/api/lines/status`).
+  - **Other UTS lines:** route and stops from TransLoc, live buses, and **TrueTransit's** arrival predictions (`/api/lines/status`, see [All-lines ETAs](#all-lines-etas)).
   - **CAT lines:** route, stops and **scheduled** departures from CAT's GTFS (`src/data/cat-schedule.json`; weekday/Saturday service and holiday exceptions applied, Charlottesville local time). CAT has no public live feed we can read, so these are timetable times.
 - Real Gold Line buses on the map from their GPS reports, with **driver breaks** recognised at the Barracks Road Shopping Center (McDonald's) stop and Hereford Dr @ Runk Dining Hall.
 - **Stop details view** (`src/components/StopDetailsView.tsx`): select a stop (dropdown, map, or the *All stops · next bus* list) to see each shuttle's ETA as a live countdown, with status badges (**Driver Break Active**, **Delayed +Nm**, On time, Boarding), clock time, 10–90% range, confidence, stops away, GPS age, and notes (break point and expected departure, traffic, rider reports). Expand a card to compare the learned, historical, published-schedule and speed–distance estimates and the break time included. Tap the selected stop again (map or list) to deselect it and see the whole route.
@@ -106,6 +106,16 @@ The browser loads the result from `/api/eta-model` every 3 minutes (`src/ai/eta/
 Rider reports are shown on arrival cards but are **not** a model input: they live in each rider's browser, so the server can't learn from them. Campus events have no live source and aren't an input either.
 
 **Accuracy.** Real-world accuracy is measured continuously on the Analytics page. It needs a few service days of recordings before the numbers mean much (scoring starts at 300 recorded arrivals; the learned correction trains from 300 training samples).
+
+## All-lines ETAs
+
+Every UTS line (not just the Gold Line) gets TrueTransit's own predictions; TransLoc's `GetStopArrivalTimes` estimates are never requested. Code: `src/ai/network/` (pure, unit-tested in `tests/network_eta.test.ts`) and `src/server/network/service.ts` (started from `src/instrumentation.ts`).
+
+1. **Geometry** (`geometry.ts`): each line's route shape and stop list become a loop with stops at known distances; GPS reports are projected onto it (staying on the right leg on out-and-back roads).
+2. **Recording** (`tracker.ts`): every 5 s, for every bus on every UTS line, stop-zone entries/exits become stop visits, and every minute a few stops ahead are held as labeled samples until the bus really arrives. Saved to `data/history/network-events.ndjson` and `network-samples.ndjson`.
+3. **History table per line** (`model.ts`): stop-to-stop times start from the line's published schedule (`SecondsToNextStop` in the route list) and move toward recorded times (recency-weighted, per hour of day), same scheme as the Gold Line.
+4. **Neural network, shared by all lines**: 15 inputs (history ETA, schedule ETA, distance, stops ahead, lap length, speeds, time stopped, GPS age, time of day, weekend, rain, the line's pace over the last 30 min, at-stop) → 32 → 16 → 1, predicting a correction to the history ETA. Retrained every 10 min when new data arrives, on recorded trips from every line plus the Gold Line's recorded trips. The correction is bounded (−40% / +60% of the history ETA).
+5. **Per-line gate**: a line's ETAs use the network only once it has trained on ≥30 of that line's own trips and beats the history table on that line's newest held-out trips. Until then the line shows its history table, and the line page says which one is in use.
 
 ## Extended-stop detection
 
@@ -192,7 +202,7 @@ tests/                    Vitest unit, integration and component tests (React Te
 - Live buses rely on an unofficial, undocumented feed. If it changes or stops, the app shows the outage; it never falls back to fake buses.
 - ETA history is recorded by the running server only. A fresh deployment starts from the published schedule, and recording needs a long-running Node server (not serverless) with a writable `data/history/` folder.
 - Stop arrival times come from GPS reports every ~5 s, interpolated; a stop visit with a report gap over 2 minutes is dropped.
-- AI-corrected ETAs cover the Gold Line only; other UTS lines show TransLoc's estimates and CAT lines show the published timetable (no CAT live data).
+- Every UTS line uses TrueTransit's ETAs; on a line with few recorded trips they stay close to the published schedule until the history and the network catch up. CAT lines show the published timetable (no CAT live data).
 - Route, stops and service hours come from UVA's static GTFS schedule; re-run `npm run import:gtfs` when UTS changes the route. The schedule has no live positions.
 - Rider reports live in one browser; there is no shared backend or moderation.
 - There is no campus-event feed, so events don't affect ETAs.

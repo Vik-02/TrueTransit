@@ -51,7 +51,8 @@ export function formatMinutesUntil(sec: number): string {
 
 /**
  * Any line other than the Gold Line: map, stop picker and upcoming arrivals. UTS lines
- * show TransLoc's live buses and arrival estimates; CAT lines show the published timetable.
+ * show live buses with TrueTransit's own ETAs (history tables from recorded trips plus a
+ * neural network correction); CAT lines show the published timetable.
  */
 export function LineDashboard({ lineId }: { lineId: string }) {
   const { line, error } = useLine(lineId);
@@ -143,7 +144,7 @@ export function LineDashboard({ lineId }: { lineId: string }) {
             </details>
           )}
 
-          {line && <SourceNote line={line} />}
+          {line && <SourceNote line={line} status={status} />}
         </div>
       </aside>
     </div>
@@ -177,15 +178,15 @@ function LineHeader({ line, status }: { line: TransitLine; status: LineStatus | 
             <>Live data is turned off on this server (TRANSLOC_VEHICLES_URL=off).</>
           ) : status?.status === "unavailable" ? (
             <>
-              <Radio className="size-3.5 text-amber-600" /> TransLoc feed unavailable right now; retrying.
+              <Radio className="size-3.5 text-amber-600" /> Live bus feed unavailable right now; retrying.
             </>
           ) : status ? (
             <>
               <span className={cn("size-1.5 rounded-full", n ? "bg-emerald-500" : "bg-slate-300")} />
-              {n ? `${n} ${n === 1 ? "bus" : "buses"} reporting on TransLoc` : "No buses on this line are reporting right now"}
+              {n ? `${n} ${n === 1 ? "bus" : "buses"} reporting live` : "No buses on this line are reporting right now"}
             </>
           ) : (
-            <>Connecting to TransLoc…</>
+            <>Connecting to the live bus feed…</>
           )
         ) : (
           <>
@@ -208,8 +209,8 @@ function StopArrivals({ line, status, stopId }: { line: TransitLine; status: Lin
         {line.agency === "cat"
           ? "No more scheduled CAT departures from this stop in the next day."
           : status.status === "disabled"
-            ? "Live TransLoc data is turned off, so there are no arrival estimates."
-            : `TransLoc has no arrival estimate for this stop right now. ${line.variant ? `This variant runs "${line.variant}", so it may not be in service.` : "The line may not be running."}`}
+            ? "Live bus data is turned off, so there are no arrival predictions."
+            : `No bus on this line is reporting right now, so there is nothing to predict. ${line.variant ? `This variant runs "${line.variant}", so it may not be in service.` : "The line may not be running."}`}
       </div>
     );
   }
@@ -232,7 +233,7 @@ function ArrivalRow({ a, now, busName, first }: { a: Arrival; now: number; busNa
           {a.source === "schedule" ? (a.headsign ?? "Scheduled trip") : busName ? `Bus ${busName}` : "Next bus"}
         </div>
         <div className="text-xs text-muted-foreground">
-          {a.source === "schedule" ? "Scheduled" : "TransLoc estimate"} · {formatAt(a.at)}
+          {a.source === "schedule" ? "Scheduled" : "TrueTransit AI"} · {formatAt(a.at)}
         </div>
       </div>
       <div className={cn("text-right tabular-nums", first ? "text-xl font-semibold text-navy" : "text-base font-medium text-navy/80")}>
@@ -270,12 +271,26 @@ function AllStops({ line, status, selected, onSelect }: { line: TransitLine; sta
   );
 }
 
-function SourceNote({ line }: { line: TransitLine }) {
+function SourceNote({ line, status }: { line: TransitLine; status: LineStatus | null }) {
+  const m = status?.model;
   return (
     <p className="pb-2 text-[11px] leading-relaxed text-muted-foreground">
-      {line.agency === "uts"
-        ? "Route, stops, bus positions and arrival estimates from the unofficial RideSystems feed behind UVA's public TransLoc tracker. These are TransLoc's own estimates; TrueTransit's AI-corrected ETAs cover the Gold Line only."
-        : "Route, stops and departure times from CAT's published GTFS schedule (City of Charlottesville). Times are scheduled, not live: CAT has no public real-time feed TrueTransit can read, so delays are not reflected."}
+      {line.agency === "uts" ? (
+        <>
+          Arrival times are TrueTransit&apos;s own predictions, not TransLoc&apos;s: the server records when every UTS bus really reaches each
+          stop, builds stop-to-stop travel times from that history (starting from the published schedule), and a neural network trained on
+          the recorded trips corrects them from each bus&apos;s live GPS (speed, time stopped, distance ahead), time of day, rain and how the
+          line has been running.
+          {m?.lineMethod === "neural"
+            ? " On this line the neural network is active (trained on this line's own recorded trips)."
+            : m?.lineMethod === "history"
+              ? " This line is still collecting trips: its ETAs use its history table until the network has trained on enough of them."
+              : ""}
+          {m ? ` ${m.note}` : ""} Route, stops and bus positions come from the unofficial RideSystems feed behind UVA&apos;s public TransLoc map.
+        </>
+      ) : (
+        "Route, stops and departure times from CAT's published GTFS schedule (City of Charlottesville). Times are scheduled, not live: CAT has no public real-time feed TrueTransit can read, so delays are not reflected."
+      )}
     </p>
   );
 }
